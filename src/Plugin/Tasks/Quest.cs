@@ -105,11 +105,21 @@ namespace AliceGearAssistant
         {
             ctx.Step("退出结算");
             var limit = Clock.Now + 180;
+            var guided = double.MinValue;
             while (!StagePage.Is(Page) || GameState.BusyReason != null)
             {
                 Runner.ThrowIfStopping();
                 if (Clock.Now > limit) throw TaskEnd.Failed("3 分钟没能退出结算页");
-                if (Windows.Top() != null) yield return Windows.CloseTop();
+                // 新功能的引导会直接出现在结算页上（如第一次拿到贝壳时教解析），还会自己开窗口
+                if (guides && Guide.Active)
+                {
+                    ctx.Step("跟着新手引导走");
+                    yield return Guide.Step();
+                    guided = Clock.Now;
+                    limit = Clock.Now + 180;
+                }
+                else if (Clock.Now - guided < 3) yield return 0.1f;
+                else if (Windows.Top() != null) yield return Windows.CloseTop();
                 else if (GameState.BusyReason != null) yield return 0.2f;
                 else if (ScorePage.Is(Page)) yield return Ui.Click("下一页", () => scoreNext.Get<Component>(Page), () => !ScorePage.Is(Page) || Windows.Top() != null);
                 // 开箱动画放完之前按钮被盖着，会自己等
