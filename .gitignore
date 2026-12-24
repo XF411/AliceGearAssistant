@@ -1,0 +1,19 @@
+# 构建产物
+bin/
+obj/
+dist/
+.venv/
+__pycache__/
+*.user
+.vs/
+# 本机配置、日志、截图
+local/
+logs/
+*.log
+# 游戏原始文件、反编译代码、提取出的原文：只留本地，不进仓库
+/game/
+/extracted/
+/lib/
+*.unity3d
+Assembly-CSharp*.dll
+UnityEngine*.dll
