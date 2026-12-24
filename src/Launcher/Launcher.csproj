@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>AliceGearAssistant</AssemblyName>
+    <RootNamespace>AliceGearAssistant.Launcher</RootNamespace>
+    <StartupObject>AliceGearAssistant.Launcher.Program</StartupObject>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..'))=/src</PathMap>
+    <EnableSourceLink>false</EnableSourceLink>
+    <!-- 只改启动器、手边没有游戏时：/p:SkipPlugin=true -->
+    <SkipPlugin Condition="'$(SkipPlugin)' == ''">false</SkipPlugin>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
+    <Resource Include="app.ico" />
+    <!-- 接口两端用同一份 JSON 代码 -->
+    <Compile Include="..\Plugin\Core\Json.cs" Link="Core\Json.cs" />
+  </ItemGroup>
+  <!-- 顺带编译插件，放到程序旁边的 plugin/，安装时从那里复制进游戏目录 -->
+  <ItemGroup Condition="'$(SkipPlugin)' != 'true'">
+    <ProjectReference Include="..\Plugin\AliceGearAssistant.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+  </ItemGroup>
+  <Target Name="CopyPlugin" AfterTargets="Build" Condition="'$(SkipPlugin)' != 'true'">
+    <Copy SourceFiles="..\Plugin\bin\$(Configuration)\net472\AliceGearAssistant.dll" DestinationFolder="$(OutDir)plugin" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

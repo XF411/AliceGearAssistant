@@ -1,0 +1,18 @@
+<Project>
+  <!-- 游戏目录：/p:AgaGameDir=… 或环境变量 AGA_GAME_DIR 指定；都没有就从 DMM 客户端的配置里找 -->
+  <PropertyGroup>
+    <AgaGameDir Condition="'$(AgaGameDir)' == ''">$(AGA_GAME_DIR)</AgaGameDir>
+    <_AgaDmmConfig>$(APPDATA)\dmmgameplayer5\dmmgame.cnf</_AgaDmmConfig>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AgaGameDir)' == '' And Exists('$(_AgaDmmConfig)')">
+    <AgaGameDir>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_AgaDmmConfig)')), '&quot;path&quot;:&quot;([^&quot;]*alicegearaegisexe)&quot;').Groups[1].Value.Replace('\\', '\'))</AgaGameDir>
+  </PropertyGroup>
+  <PropertyGroup>
+    <AgaManaged>$(AgaGameDir)\alice_main_Data\Managed</AgaManaged>
+    <AgaBepInEx>$(AgaGameDir)\BepInEx\core</AgaBepInEx>
+  </PropertyGroup>
+  <Target Name="AgaCheckGameDir" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(AgaManaged)\UnityEngine.dll')" Text="找不到游戏目录，请加 /p:AgaGameDir=游戏目录（里面有 alice_main_Data）。当前值：'$(AgaGameDir)'" />
+    <Error Condition="!Exists('$(AgaBepInEx)\BepInEx.dll')" Text="游戏目录里没有 BepInEx 5，请先安装：$(AgaBepInEx)" />
+  </Target>
+</Project>

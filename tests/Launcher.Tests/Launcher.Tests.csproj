@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\..\src\Plugin\GameDir.props" />
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>AliceGearAssistant.Launcher.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
+    <ProjectReference Include="..\..\src\Launcher\Launcher.csproj" />
+    <ProjectReference Include="..\FakeGame\FakeGame.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+  </ItemGroup>
+  <!-- 假游戏、真的 BepInEx.dll（只看它的版本）和随程序带的插件 -->
+  <Target Name="CopyFakeGame" AfterTargets="Build">
+    <ItemGroup><_Fake Include="..\FakeGame\bin\$(Configuration)\net472\*.*" /></ItemGroup>
+    <Copy SourceFiles="@(_Fake)" DestinationFolder="$(OutDir)fake" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="..\..\src\Plugin\bin\$(Configuration)\net472\AliceGearAssistant.dll" DestinationFolder="$(OutDir)plugin" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

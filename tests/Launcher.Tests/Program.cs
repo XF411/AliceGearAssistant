@@ -1,0 +1,386 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace AliceGearAssistant.Launcher.Tests
+{
+    /// <summary>
+    /// 离线测试，只会启动假游戏（LaunchTarget 一开始就换掉），不碰真的游戏和 DMM。
+    /// 可选参数：--work 目录（默认临时目录）　--shots 目录（把界面截图存到那里）　--only 名字
+    /// </summary>
+    static class Program
+    {
+        static readonly string bin = AppDomain.CurrentDomain.BaseDirectory;
+        static string work, root;
+        static int failed, passed;
+
+        public static void Check(string name, bool ok, string saw = null)
+        {
+            if (ok) { passed++; return; }
+            failed++;
+            Console.WriteLine("不对：" + name + (saw == null ? "" : "　实际：" + saw));
+        }
+
+        static string Arg(string[] args, string name) { var i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            work = Path.GetFullPath(Path.Combine(Arg(args, "--work") ?? Path.GetTempPath(), "aga-launcher-test"));
+            root = Path.Combine(work, GameFolder.ProductId);
+            Environment.SetEnvironmentVariable("AGA_LAUNCH_TARGET", Path.Combine(root, "alice_main.exe"));
+            Settings.LocalDir = Path.Combine(work, "local");
+            GameFolder.Bundled = Path.Combine(work, "bundled", "AliceGearAssistant.dll");
+            var only = Arg(args, "--only");
+            var tests = new Dictionary<string, Action>
+            {
+                ["plan"] = PlanTests, ["schedule"] = ScheduleTests, ["settings"] = SettingsTests, ["folder"] = FolderTests, ["report"] = ReportTests,
+                ["run"] = RunTests, ["trouble"] = TroubleTests, ["cli"] = CliTests, ["window"] = () => WindowTests.Run(Arg(args, "--shots"), Fresh, () => StopFake()),
+            };
+            try
+            {
+                foreach (var t in tests)
+                {
+                    if (only != null && t.Key != only) continue;
+                    var clock = Stopwatch.StartNew();
+                    try { t.Value(); }
+                    catch (Exception e) { Check(t.Key + " 抛出异常", false, e.ToString()); }
+                    Console.WriteLine($"{t.Key} {clock.Elapsed.TotalSeconds:0.0} 秒");
+                }
+            }
+            finally { StopFake(); }
+            Console.WriteLine($"通过 {passed}，不对 {failed}");
+            return failed == 0 ? 0 : 1;
+        }
+
+        // ───── 场地 ─────
+
+        /// <summary>重新摆一个假的游戏目录，不启动。</summary>
+        static void Fresh(string scenario)
+        {
+            StopFake();
+            if (Directory.Exists(work)) Retry(() => Directory.Delete(work, true));
+            Directory.CreateDirectory(Path.Combine(root, "alice_main_Data"));
+            foreach (var f in Directory.GetFiles(Path.Combine(bin, "fake"))) File.Copy(f, Path.Combine(root, Path.GetFileName(f)));
+            var core = Directory.CreateDirectory(Path.Combine(root, "BepInEx", "core")).FullName;
+            File.Copy(Path.Combine(bin, "fake", "BepInEx.dll"), Path.Combine(core, "BepInEx.dll"));
+            File.WriteAllBytes(Path.Combine(root, "winhttp.dll"), Pe(0x8664));
+            File.WriteAllText(Path.Combine(root, "doorstop_config.ini"), "[General]\nenabled = true\n");
+            File.WriteAllText(Path.Combine(root, "scenario.txt"), scenario);
+            Directory.CreateDirectory(Path.GetDirectoryName(GameFolder.Bundled));
+            File.Copy(Path.Combine(bin, "plugin", "AliceGearAssistant.dll"), GameFolder.Bundled);
+            new GameFolder(root).InstallPlugin();
+        }
+
+        static byte[] Pe(ushort machine)
+        {
+            var b = new byte[0x60];
+            b[0x3C] = 0x40;
+            BitConverter.GetBytes(machine).CopyTo(b, 0x44);
+            return b;
+        }
+
+        static void Retry(Action act)
+        {
+            for (var i = 0; ; i++)
+                try { act(); return; }
+                catch (Exception e) when (i < 30 && (e is IOException || e is UnauthorizedAccessException)) { System.Threading.Thread.Sleep(100); }
+        }
+
+        /// <summary>只结束测试目录里的假游戏。</summary>
+        static void StopFake()
+        {
+            int pid;
+            while ((pid = GameProcess.Find(root)) != 0)
+                try { using (var p = Process.GetProcessById(pid)) { p.Kill(); p.WaitForExit(5000); } }
+                catch (Exception e) when (e is ArgumentException || e is InvalidOperationException) { }
+        }
+
+        public static readonly DailyRun.Limits Quick = new DailyRun.Limits
+        {
+            Launch = TimeSpan.FromSeconds(3), LaunchHint = TimeSpan.FromSeconds(1), Plugin = TimeSpan.FromSeconds(3),
+            Silent = TimeSpan.FromSeconds(7), Stall = TimeSpan.FromSeconds(2), Exit = TimeSpan.FromSeconds(4),
+        };
+
+        /// <summary>在当前线程上完整跑一轮，返回结果和日志。each 每次查看后调用。</summary>
+        static (RunReport report, List<string> log) Play(string ids, bool exit = true, Action<Settings> setup = null, Action<GameLink, DailyRun> each = null, bool daily = false)
+        {
+            var settings = new Settings { GameDir = root };
+            setup?.Invoke(settings);
+            var journal = new Journal("-test");
+            var lines = new List<string>();
+            journal.Added += l => lines.Add(l.Level + " " + l.Text);
+            var report = CommandLine.Wait(async () =>
+            {
+                var link = new GameLink(settings.Folder, journal) { IntervalMs = 100 };
+                var run = new DailyRun(link, settings, journal, Quick);
+                if (each != null) link.Updated += () => each(link, run);
+                var done = false;
+                var watching = link.Watch(() => done);
+                var r = await run.Go(known => daily ? Plan.Daily(known, settings.IsOn) : ids.Split(',').ToList(), exit);
+                done = true;
+                await watching;
+                return r;
+            });
+            return (report, lines);
+        }
+
+        static string Show(RunReport r) => string.Join(",", r.Results.Select(x => x.Task + ":" + x.Status));
+
+        // ───── 不用开游戏的 ─────
+
+        static void PlanTests()
+        {
+            TaskInfo T(string id, bool on = true) => new TaskInfo { Id = id, Name = id, DefaultOn = on };
+            var all = new[] { "enter", "inbox", "mission_claim", "beginner_claim", "free_gacha", "gear_shop_free", "analyze", "auto_battle", "verify" }.Select(i => T(i)).Concat(new[] { T("brand_new"), T("story", false) }).ToList();
+            string Join(IEnumerable<string> x) => string.Join(",", x);
+            var full = Join(Plan.Daily(all, t => t.DefaultOn));
+            Check("完整顺序", full == "enter,inbox,mission_claim,beginner_claim,free_gacha,gear_shop_free,analyze,auto_battle,analyze,brand_new,mission_claim,inbox,verify", full);
+            var one = Join(Plan.Daily(all, t => t.Id == "inbox"));
+            Check("只勾一个就只跑一次", one == "inbox", one);
+            var two = Join(Plan.Daily(all, t => t.Id == "inbox" || t.Id == "mission_claim"));
+            Check("相邻的重复去掉", two == "inbox,mission_claim,inbox", two);
+            var noBattle = Join(Plan.Daily(all, t => t.Id == "analyze"));
+            Check("不打自动战斗时解析一次", noBattle == "analyze", noBattle);
+            Check("插件没有的任务不会出现", !Plan.Daily(all.Take(2), _ => true).Contains("verify"));
+            Check("什么都没勾", Plan.Daily(all, _ => false).Count == 0);
+        }
+
+        static void ScheduleTests()
+        {
+            Check("时间写法", Schedule.TryParse("7:05", out var a) && a == new TimeSpan(7, 5, 0) && Schedule.TryParse(" 23：59 ", out var b) && b == new TimeSpan(23, 59, 0));
+            Check("错误的时间", !Schedule.TryParse("25:00", out _) && !Schedule.TryParse("7", out _) && !Schedule.TryParse(null, out _) && !Schedule.TryParse("07:60", out _));
+            var at = new TimeSpan(7, 0, 0);
+            DateTime D(int day, int h, int m, int s = 0) => new DateTime(2026, 12, day, h, m, s);
+            Check("没到点", Schedule.Due(D(25, 6, 59, 58), D(25, 6, 59, 59), at) == null);
+            Check("到点", Schedule.Due(D(25, 6, 59, 59), D(25, 7, 0, 0), at) == true);
+            Check("过了不再触发", Schedule.Due(D(25, 7, 0, 0), D(25, 7, 0, 1), at) == null);
+            Check("开程序时已经过点", Schedule.Due(D(25, 9, 0), D(25, 9, 0, 1), at) == null);
+            Check("睡过头一会儿", Schedule.Due(D(25, 3, 0), D(25, 7, 20), at) == true);
+            Check("睡过头太久", Schedule.Due(D(25, 3, 0), D(25, 12, 0), at) == false);
+            Check("睡了两天，醒来刚好到点", Schedule.Due(D(23, 3, 0), D(25, 7, 1), at) == true);
+            Check("跨午夜", Schedule.Due(D(25, 23, 59, 59), D(26, 0, 0, 0), TimeSpan.Zero) == true);
+            Check("下次", Schedule.Next(D(25, 6, 0), at) == D(25, 7, 0) && Schedule.Next(D(25, 7, 0), at) == D(26, 7, 0));
+        }
+
+        static void SettingsTests()
+        {
+            if (Directory.Exists(Settings.LocalDir)) Directory.Delete(Settings.LocalDir, true);
+            var s = Settings.Load();
+            Check("默认值", s.Minimize && s.Restart && !s.ExitGame && !s.ScheduleOn && s.IsOn(new TaskInfo { Id = "x" }) && !s.IsOn(new TaskInfo { Id = "x", DefaultOn = false }));
+            s.GameDir = @"D:\游戏\a b";
+            s.ExitGame = s.ScheduleOn = true;
+            s.ScheduleTime = "06:30";
+            s.Tasks["inbox"] = false;
+            s.Options["story"] = new Dictionary<string, object> { ["until"] = 5.0 };
+            s.SetOption("enter", "fullDownload", true);
+            s.Known = new List<TaskInfo> { new TaskInfo { Id = "a", Name = "甲", Desc = "说明", DefaultOn = false } };
+            s.Save();
+            s.Save();
+            var r = Settings.Load();
+            Check("存取", r.GameDir == s.GameDir && r.ExitGame && r.ScheduleOn && r.ScheduleTime == "06:30" && !r.IsOn(new TaskInfo { Id = "inbox" }) && r.Option("enter", "fullDownload") is true && r.Option("enter", "x") == null
+                && r.Options.Get("story").Number("until") == 5 && r.Known.Count == 1 && r.Known[0].Name == "甲" && !r.Known[0].DefaultOn);
+            var file = Path.Combine(Settings.LocalDir, "settings.json");
+            File.WriteAllText(file, "{坏了");
+            Check("设置坏了用默认值并留备份", Settings.Load().ScheduleTime == "07:00" && File.Exists(file + ".bad"));
+        }
+
+        static void FolderTests()
+        {
+            Fresh("normal");
+            var f = new GameFolder(root);
+            Check("都装好了", GameFolder.IsGame(root) && f.LoaderProblem() == null && f.Plugin() == PluginState.Ready, f.LoaderProblem() + f.Plugin());
+            Check("版本号", f.InstalledVersion?.StartsWith("0.") == true, f.InstalledVersion);
+
+            var cnf = Path.Combine(work, "dmmgame.cnf");
+            string Entry(string id, string dir) => "{\"productId\":\"" + id + "\",\"detail\":{\"installed\":true,\"path\":" + Json.Write(dir) + "}}";
+            File.WriteAllText(cnf, "{\"defaultInstallDir\":\"x\",\"contents\":[" + Entry("other", @"C:\other") + "," + Entry(GameFolder.ProductId, root) + "]}");
+            Check("从 DMM 配置找到", GameFolder.Detect(cnf) == root);
+            File.WriteAllText(cnf, "{\"contents\":[" + Entry(GameFolder.ProductId, @"C:\nowhere") + "]}");
+            Check("配置里的目录已经没了", GameFolder.Detect(cnf) == null);
+            File.WriteAllText(cnf, "{\"contents\":[");
+            Check("配置坏了", GameFolder.Detect(cnf) == null && GameFolder.Detect(cnf + "x") == null);
+
+            File.WriteAllText(Path.Combine(f.PluginDir, "AliceGearAssistant.dll"), "旧的");
+            Check("插件不一样", f.Plugin() == PluginState.Outdated);
+            f.InstallPlugin();
+            Check("更新插件", f.Plugin() == PluginState.Ready);
+            var other = Directory.CreateDirectory(Path.Combine(root, "BepInEx", "plugins", "别的插件")).FullName;
+            f.RemovePlugin();
+            f.RemovePlugin();
+            Check("只移除自己的", f.Plugin() == PluginState.Missing && !Directory.Exists(f.PluginDir) && Directory.Exists(other));
+
+            var ini = Path.Combine(root, "doorstop_config.ini");
+            File.WriteAllText(ini, "[General]\r\nenabled=false\r\n");
+            Check("加载器被关掉", f.LoaderProblem()?.Contains("enabled") == true);
+            File.WriteAllText(ini, "[General]\r\nenabled=true\r\n");
+            File.WriteAllBytes(Path.Combine(root, "winhttp.dll"), Pe(0x14C));
+            Check("32 位的加载器", f.LoaderProblem()?.Contains("32 位") == true);
+            File.WriteAllText(Path.Combine(root, "BepInEx", "core", "BepInEx.Core.dll"), "");
+            Check("BepInEx 6", f.LoaderProblem()?.Contains("BepInEx 6") == true);
+            File.Delete(Path.Combine(root, "BepInEx", "core", "BepInEx.Core.dll"));
+            File.Delete(Path.Combine(root, "winhttp.dll"));
+            string refused = null;
+            try { f.InstallPlugin(); }
+            catch (UserError e) { refused = e.Message; }
+            Check("没有 BepInEx 就不装", refused?.Contains("没有 BepInEx 5") == true && f.Plugin() == PluginState.Missing, refused);
+        }
+
+        static void ReportTests()
+        {
+            RunReport R(string statuses, string problem = "") => new RunReport { Problem = problem, Results = statuses.Split(',').Where(s => s.Length > 0).Select(s => new TaskResult { Task = "t", Status = s }).ToList() };
+            int Code(string statuses, string problem = "") { var r = R(statuses, problem); r.Judge(); return r.ExitCode; }
+            Check("退出码", Code("done,nothing,locked") == 0 && Code("done,failed") == 1 && Code("failed,blocked") == 2 && Code("maintenance,skipped") == 3 && Code("done,skipped") == 1 && Code("done", "出事了") == 1);
+            Check("总结", R("done,nothing").Summary == "全部完成" && R("done,failed,blocked").Summary == "完成 1 项，1 项要你处理，1 项失败" && R("").Summary == "没有完成" && R("done,locked").Summary == "完成 1 项，1 项还没解锁", R("done,failed,blocked").Summary);
+        }
+
+        // ───── 用假游戏跑 ─────
+
+        static void RunTests()
+        {
+            Fresh("normal");
+            var minimized = false;
+            var (r, log) = Play("", daily: true, each: (l, _) => minimized |= l.Now.Minimized);
+            Check("完整一轮", r.ExitCode == 0 && r.Results.Count == 11 && r.Problem == "" && r.Restarts == 0, r.ExitCode + " " + Show(r) + r.Problem);
+            Check("新任务排在收尾之前", Show(r).Contains("analyze:done,extra:done,mission_claim:done,inbox:done,verify:done"), Show(r));
+            Check("默认不勾的没跑", !Show(r).Contains("story"));
+            Check("窗口最小化过", minimized);
+            Check("跑完关掉游戏", GameProcess.Find(root) == 0 && log.Any(l => l.Contains("游戏已关闭")));
+            Check("插件日志收到了", log.Any(l => l.Contains("[受取箱] 第 1 步")) && log.Count(l => l.Contains("已启动，版本")) == 1);
+            Check("带上余额和每日任务", r.Gem.Number("after") == 1500 && r.DailyMissions is List<object> m && m.Count == 1);
+            r.Save();
+            var saved = RunReport.Last();
+            Check("结果能存能读", saved != null && Show(saved) == Show(r) && saved.NameOf("inbox") == "受取箱" && saved.Summary == r.Summary);
+
+            Fresh("normal");
+            File.WriteAllText(Path.Combine(root, "BepInEx", "plugins", "AliceGearAssistant", "AliceGearAssistant.dll"), "旧的");
+            (r, log) = Play("inbox", exit: false);
+            Check("启动前自动更新插件", r.ExitCode == 0 && new GameFolder(root).Plugin() == PluginState.Ready && log.Any(l => l.Contains("插件已更新")), r.Problem);
+            var pid = GameProcess.Find(root);
+            Check("没要求就不关游戏", pid != 0);
+            string refused = null;
+            try { new GameFolder(root).InstallPlugin(); }
+            catch (UserError e) { refused = e.Message; }
+            Check("游戏开着时不动插件文件", refused?.Contains("正在运行") == true, refused);
+            (r, log) = Play("inbox,verify", exit: false);
+            Check("游戏已经开着就直接用", r.ExitCode == 0 && GameProcess.Find(root) == pid && Show(r) == "inbox:done,verify:done", Show(r) + r.Problem);
+            (r, _) = Play("nope", exit: false);
+            Check("任务名不对", r.ExitCode == RunReport.BadArguments && r.Problem.Contains("nope"), r.ExitCode + r.Problem);
+
+            Fresh("blocked");
+            (r, _) = Play("inbox,analyze,verify");
+            Check("要人处理的原因写清楚", r.ExitCode == 2 && Show(r) == "inbox:done,analyze:blocked,verify:done" && r.Results[1].Detail.Contains("条款") && r.Restarts == 0, Show(r));
+        }
+
+        static void TroubleTests()
+        {
+            Fresh("crash");
+            var (r, log) = Play("inbox,analyze,verify");
+            Check("闪退后重启接着跑", r.ExitCode == 0 && r.Restarts == 1 && Show(r) == "inbox:done,analyze:done,verify:done", r.ExitCode + Show(r) + r.Problem);
+
+            Fresh("crashloop");
+            (r, _) = Play("inbox,analyze,verify");
+            Check("一直闪退就不再试", r.ExitCode == 1 && r.Restarts == 2 && Show(r) == "inbox:done,analyze:failed,verify:skipped" && r.Results[1].Detail.Contains("游戏中途退出了") && r.Results[1].Detail.Contains("第 3 步"), r.ExitCode + Show(r) + r.Results[1].Detail);
+
+            Fresh("crash");
+            (r, _) = Play("inbox,analyze,verify", setup: s => s.Restart = false);
+            Check("不重启时照实写", r.ExitCode == 1 && r.Restarts == 0 && Show(r) == "inbox:done,analyze:failed,verify:skipped", r.ExitCode + Show(r));
+
+            Fresh("restart");
+            (r, _) = Play("inbox,analyze,verify");
+            Check("断线后重启接着跑", r.ExitCode == 0 && r.Restarts == 1 && Show(r) == "inbox:done,analyze:done,verify:done", r.ExitCode + Show(r) + r.Problem);
+
+            Fresh("dialog");
+            string dialog = null;
+            (r, log) = Play("inbox,analyze,verify", each: (l, _) =>
+            {
+                if (l.Now.Dialog == null || dialog != null) return;
+                dialog = l.Now.Dialog;
+                File.WriteAllText(Path.Combine(root, "dismiss"), "");
+            });
+            Check("认出系统消息框，点掉后接着跑", r.ExitCode == 0 && dialog == "エラー：接続に失敗しました。", dialog + Show(r));
+
+            Fresh("dialog");
+            (r, log) = Play("inbox,analyze,verify", exit: false);
+            Check("消息框一直没人点", r.ExitCode == 2 && r.Problem.Contains("エラー") && Show(r) == "inbox:done,analyze:failed,verify:skipped" && log.Any(l => l.StartsWith("warn") && l.Contains("系统消息框")), r.ExitCode + r.Problem + Show(r));
+
+            Fresh("noplugin");
+            (r, _) = Play("inbox");
+            Check("插件没加载", r.ExitCode == 4 && r.Problem.Contains("插件没有加载") && Show(r) == "inbox:skipped", r.ExitCode + r.Problem);
+
+            Fresh("normal");
+            var target = Environment.GetEnvironmentVariable("AGA_LAUNCH_TARGET");
+            Environment.SetEnvironmentVariable("AGA_LAUNCH_TARGET", Path.Combine(work, "没有这个.exe"));
+            (r, _) = Play("inbox");
+            Check("启动不了", r.ExitCode == 4 && r.Problem.Contains("没能启动 DMM"), r.Problem);
+            Environment.SetEnvironmentVariable("AGA_LAUNCH_TARGET", Path.Combine(Environment.SystemDirectory, "rundll32.exe"));
+            (r, log) = Play("inbox");
+            Check("DMM 一直没把游戏开起来", r.ExitCode == 4 && r.Problem.Contains("DMM 窗口") && log.Any(l => l.Contains("可能在更新")), r.Problem);
+            Environment.SetEnvironmentVariable("AGA_LAUNCH_TARGET", target);
+
+            Fresh("slow");
+            (r, _) = Play("inbox,verify", exit: false, each: (l, run) => { if (l.Now.Status?.Task == "inbox") run.Stop(); });
+            Check("中途停止", r.Stopped && r.ExitCode == 1 && Show(r) == "inbox:skipped,verify:skipped" && r.Summary == "已停止", Show(r) + r.Summary);
+
+            (r, _) = Play("inbox", exit: false, each: (l, run) =>
+            {
+                // 抢在它前面先开一轮
+                if (l.Now.Status?.Idle == true && run.Phase == "等插件就绪" || l.Now.Status?.Idle == true && run.Phase == "检查") l.Now.Client.Run(new[] { "verify" }, null).Wait();
+            });
+            Check("已经有一轮在跑", r.ExitCode == RunReport.Busy, r.ExitCode + r.Problem);
+
+            StopFake();
+            new GameFolder(root).RemovePlugin();
+            (r, _) = Play("inbox");
+            Check("没装插件就不启动游戏", r.ExitCode == 4 && r.Problem.Contains("没有安装") && GameProcess.Find(root) == 0, r.Problem);
+
+            Fresh("quitstuck");
+            (r, log) = Play("inbox");
+            Check("关不掉游戏也照实说", r.ExitCode == 0 && log.Any(l => l.Contains("没能关掉游戏")) && GameProcess.Find(root) != 0);
+        }
+
+        static void CliTests()
+        {
+            Fresh("normal");
+            // 把程序复制到单独的目录，连同 local/ 一起测
+            var app = Directory.CreateDirectory(Path.Combine(work, "app")).FullName;
+            File.Copy(Path.Combine(bin, "AliceGearAssistant.exe"), Path.Combine(app, "AliceGearAssistant.exe"));
+            Directory.CreateDirectory(Path.Combine(app, "plugin"));
+            File.Copy(GameFolder.Bundled, Path.Combine(app, "plugin", "AliceGearAssistant.dll"));
+
+            (int code, string output, string error) Cli(string args)
+            {
+                var start = new ProcessStartInfo(Path.Combine(app, "AliceGearAssistant.exe"), args) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, StandardErrorEncoding = System.Text.Encoding.UTF8 };
+                using (var p = Process.Start(start))
+                {
+                    var error = p.StandardError.ReadToEndAsync();
+                    var output = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit();
+                    return (p.ExitCode, output, error.Result);
+                }
+            }
+
+            var (code, o, e) = Cli("--check --game \"" + root + "\"");
+            Check("--check", code == 0 && Json.Parse(o).Text("plugin") == "ready" && Json.Parse(o).Text("gameDir") == root, code + o + e);
+            new GameFolder(root).RemovePlugin();
+            (code, o, e) = Cli("--check --game \"" + root + "\"");
+            Check("--check 没装插件", code == 4 && Json.Parse(o).Text("plugin") == "missing", code + o);
+            (code, o, e) = Cli("--install --game \"" + root + "\"");
+            Check("--install", code == 0 && new GameFolder(root).Plugin() == PluginState.Ready, code + o + e);
+            (code, o, e) = Cli("--run inbox,free_gacha --exit --game \"" + root + "\"");
+            var json = Json.Parse(o);
+            Check("--run", code == 0 && json.Flag("ok") && json.Items("results").Count == 2 && json.Items("results")[0].Text("detail") == "领取 12 件，剩 0 件" && GameProcess.Find(root) == 0, code + o + e);
+            Check("输出只有 ASCII，一行 JSON", o.All(c => c < 128) && o.Trim().Split('\n').Length == 1);
+            Check("过程写到标准错误", e.Contains("[受取箱]"), e);
+            Check("存下结果和日志", Directory.GetFiles(Path.Combine(app, "local", "runs")).Length == 1 && Directory.GetFiles(Path.Combine(app, "local", "logs"), "*-cli.log").Length == 1);
+            (code, o, e) = Cli("--bogus");
+            Check("参数不对", code == 64 && e.Contains("--bogus"), code + e);
+            (code, o, e) = Cli("--help");
+            Check("--help", code == 0 && o.Contains("--run"));
+        }
+    }
+}

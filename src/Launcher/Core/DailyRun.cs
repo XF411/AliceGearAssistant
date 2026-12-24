@@ -1,0 +1,289 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace AliceGearAssistant.Launcher
+{
+    /// <summary>
+    /// 完整跑一轮：开游戏 → 等插件 → 下发任务 → 看着跑完 → 需要时重启接着跑 → 关游戏。
+    /// 界面和命令行共用。要先让 GameLink.Watch 转起来，并在同一个线程上调用。
+    /// </summary>
+    public sealed class DailyRun
+    {
+        /// <summary>各种等待的上限，测试时调小。</summary>
+        public sealed class Limits
+        {
+            public TimeSpan Launch = TimeSpan.FromMinutes(10), LaunchHint = TimeSpan.FromMinutes(1), Plugin = TimeSpan.FromMinutes(3),
+                Silent = TimeSpan.FromMinutes(10), Stall = TimeSpan.FromMinutes(5), Exit = TimeSpan.FromSeconds(40);
+            public int Restarts = 2;
+        }
+
+        readonly GameLink link;
+        readonly Settings settings;
+        readonly Journal log;
+        readonly Limits limits;
+        bool stop, stopSent;
+
+        public DailyRun(GameLink link, Settings settings, Journal log, Limits limits = null)
+        {
+            this.link = link;
+            this.settings = settings;
+            this.log = log;
+            this.limits = limits ?? new Limits();
+        }
+
+        /// <summary>插件开始跑之前（或重启时）在做什么；任务在跑时是 null，看 GameLink 的状态。</summary>
+        public string Phase { get; private set; } = "准备";
+        /// <summary>重启前已经有结果的任务。</summary>
+        public List<TaskResult> Kept { get; } = new List<TaskResult>();
+        public bool Stopping => stop;
+        /// <summary>最近一次没走完的那几项的结果。不再重试时写进报告。</summary>
+        readonly List<TaskResult> broken = new List<TaskResult>();
+
+        /// <summary>停止。游戏还没开始跑任务就直接结束，否则让插件收尾。</summary>
+        public void Stop() => stop = true;
+
+        sealed class StopRun : Exception { }
+
+        /// <summary>整轮没法继续。</summary>
+        sealed class GiveUp : Exception
+        {
+            /// <summary>0 表示由各任务的结果决定。</summary>
+            public readonly int Code;
+            public GiveUp(int code, string why) : base(why) => Code = code;
+        }
+
+        /// <param name="choose">根据插件给的任务列表决定跑哪些、什么顺序。</param>
+        public async Task<RunReport> Go(Func<List<TaskInfo>, List<string>> choose, bool exitGame)
+        {
+            var report = new RunReport();
+            var plan = choose(settings.Known);
+            var first = true;
+            Native.KeepAwake(true);
+            try
+            {
+                if (plan.Count == 0) throw new GiveUp(RunReport.BadArguments, "没有勾选任务");
+                while (true)
+                {
+                    var game = await Ready();
+                    if (first)
+                    {
+                        // 换了新插件时任务可能有增减，以它给的为准
+                        await Insist(game, async () => settings.Known = await game.Client.Tasks());
+                        plan = choose(settings.Known);
+                        if (plan.Count == 0) throw new GiveUp(RunReport.BadArguments, "没有勾选任务");
+                        first = false;
+                    }
+                    var todo = plan.Skip(Kept.Count).ToList();
+                    await Send(game, todo);
+                    var why = await WatchRound(game, todo);
+                    if (why == null) break;
+                    if (!settings.Restart) throw new GiveUp(0, why);
+                    if (report.Restarts == limits.Restarts) throw new GiveUp(0, why + $"，已经重启过 {limits.Restarts} 次，不再重试");
+                    report.Restarts++;
+                    log.Warn(why + "，重启游戏后接着跑剩下的");
+                    await Close();
+                }
+            }
+            catch (StopRun) { report.Stopped = true; }
+            catch (GiveUp e) { report.Problem = e.Message; report.ExitCode = e.Code; }
+            catch (UserError e) { report.Problem = e.Message; report.ExitCode = RunReport.NotStarted; }
+            catch (PluginError e) { report.Problem = e.Message; report.ExitCode = e.Status == 409 ? RunReport.Busy : e.Status == 400 ? RunReport.BadArguments : RunReport.NotStarted; }
+            catch (Exception e) when (PluginClient.IsSilent(e)) { report.Problem = "和游戏里的插件断了联系：" + e.Message; report.ExitCode = RunReport.NotStarted; }
+            finally { Native.KeepAwake(false); }
+
+            // 没有结果的任务也逐条写明，不留空白
+            report.Results.AddRange(Kept.Concat(broken));
+            foreach (var id in plan.Skip(report.Results.Count))
+                report.Results.Add(new TaskResult { Task = id, Status = "skipped", Detail = report.Problem.Length > 0 ? report.Problem : "按要求停止，没有执行" });
+            foreach (var t in settings.Known) report.Names[t.Id] = t.Name;
+            report.Stopped = stop && report.Count("skipped") > 0;
+            if (report.Problem.Length > 0) log.Error(report.Problem);
+            if (link.Folder() is GameFolder folder) report.ReadPluginFile(folder.RuntimeDir);
+
+            if (exitGame && !report.Stopped && report.ExitCode != RunReport.Busy && link.Now.Client != null)
+                try { await Close(); }
+                catch (GiveUp e) { log.Warn(e.Message); }
+            report.Judge();
+            log.Info("这一轮：" + report.Summary);
+            return report;
+        }
+
+        async Task<Snapshot> Next()
+        {
+            var s = await link.Next();
+            if (stop && Phase != null) throw new StopRun();
+            return s;
+        }
+
+        /// <summary>让游戏开着、插件能用。</summary>
+        async Task<Snapshot> Ready()
+        {
+            Phase = "检查";
+            var folder = link.Folder() ?? throw new UserError("找不到游戏目录，请在设置里选择");
+            var problem = folder.LoaderProblem();
+            if (problem != null) throw new UserError(problem);
+            if (folder.Plugin() == PluginState.Missing) throw new UserError("插件还没有安装");
+
+            var s = await Next();
+            var launched = s.State == LinkState.NoGame;
+            if (launched)
+            {
+                if (folder.Plugin() == PluginState.Outdated) { folder.InstallPlugin(); log.Info("插件已更新到 " + folder.InstalledVersion); }
+                Phase = "等 DMM 启动游戏";
+                log.Info("启动游戏");
+                GameProcess.Launch();
+                s = await LaunchDone();
+            }
+            else if (folder.Plugin() == PluginState.Outdated) log.Warn("游戏里的插件不是最新的，下次启动游戏时会自动更新");
+
+            Phase = "等插件就绪";
+            var since = DateTime.UtcNow;
+            while (s.State != LinkState.Ready)
+            {
+                if (s.State == LinkState.NoGame) throw new GiveUp(RunReport.NotStarted, "游戏启动后马上退出了，请直接从 DMM 启动一次看看");
+                if (launched && settings.Minimize && s.Window != IntPtr.Zero && !s.Minimized) Native.Minimize(s.Window);
+                // 游戏早就开着却没有插件，再等也不会有
+                var waited = !launched && s.State == LinkState.NoPlugin ? s.Uptime : DateTime.UtcNow - since;
+                if (waited > limits.Plugin) throw new GiveUp(RunReport.NotStarted, s.Dialog != null ? "游戏弹着系统消息框：" + s.Dialog : s.State == LinkState.NoPlugin
+                    ? "游戏开着，但插件没有加载。请关掉游戏再试；还不行就看 " + folder.LoaderLog
+                    : "插件一直没有响应，请重启游戏再试");
+                s = await Next();
+            }
+            // 窗口可能比插件出现得晚，也可能刚才又弹回来了
+            for (var i = 0; launched && settings.Minimize && !s.Minimized && i < 10; i++)
+            {
+                if (s.Window != IntPtr.Zero) Native.Minimize(s.Window);
+                s = await Next();
+                if (s.State == LinkState.NoGame) throw new GiveUp(RunReport.NotStarted, "游戏启动后马上退出了，请直接从 DMM 启动一次看看");
+            }
+            return s;
+        }
+
+        async Task<Snapshot> LaunchDone()
+        {
+            var since = DateTime.UtcNow;
+            var hinted = false;
+            while (true)
+            {
+                var s = await Next();
+                if (s.State != LinkState.NoGame) return s;
+                var waited = DateTime.UtcNow - since;
+                if (s.Dialog != null) Phase = "启动程序弹出了消息框：" + s.Dialog;
+                else if (waited > limits.LaunchHint && !hinted)
+                {
+                    hinted = true;
+                    Phase = "还没看到游戏。DMM 可能在更新、等你登录或确认，请看一下 DMM 窗口";
+                    log.Warn(Phase);
+                }
+                if (waited > limits.Launch) throw new GiveUp(RunReport.NotStarted, $"等了 {limits.Launch.TotalMinutes:0} 分钟游戏还没启动，请看 DMM 窗口（可能要登录、更新或确认）");
+            }
+        }
+
+        /// <summary>刚启动时游戏在加载，会有几秒不响应，多试几次。</summary>
+        async Task Insist(Snapshot game, Func<Task> ask)
+        {
+            var since = DateTime.UtcNow;
+            while (true)
+            {
+                try { await ask(); return; }
+                catch (Exception e) when (PluginClient.IsSilent(e) && DateTime.UtcNow - since < limits.Plugin) { }
+                if ((await Next()).Client != game.Client) throw new GiveUp(RunReport.NotStarted, "游戏启动后马上退出了，请直接从 DMM 启动一次看看");
+            }
+        }
+
+        async Task Send(Snapshot game, List<string> todo)
+        {
+            var unsure = false;
+            await Insist(game, async () =>
+            {
+                try { await game.Client.Run(todo, settings.Options); }
+                // 上一次没等到回复，其实已经开始了
+                catch (PluginError e) when (unsure && e.Status == 409) { }
+                catch (Exception e) when (PluginClient.IsSilent(e)) { unsure = true; throw; }
+            });
+            broken.Clear();
+            Phase = null;
+            stopSent = false;
+        }
+
+        /// <summary>看着这一轮跑完。正常结束返回 null；要重启游戏接着跑就返回原因。做完的结果放进 Kept，没做完的放进 broken。</summary>
+        async Task<string> WatchRound(Snapshot game, List<string> todo)
+        {
+            var results = new List<TaskResult>();
+            string step = "", dialog = null;
+            var warned = false;
+
+            // 在任务中途断掉：做完的留下，正在跑的那项记为失败。重启后会重做它，任务都先看数据，做过的不会重复
+            string Cut(string why)
+            {
+                Kept.AddRange(results);
+                if (results.Count == todo.Count) return null;
+                broken.Add(new TaskResult { Task = todo[results.Count], Status = "failed", Detail = why + (step.Length > 0 ? $"，停在「{step}」" : "") });
+                return why;
+            }
+
+            // 发出请求之前就开始的那次查看可能还是旧状态，跳过一次
+            await link.Next();
+            while (true)
+            {
+                var s = await link.Next();
+                if (s.Client != game.Client) return Cut("游戏中途退出了") is string why && !stop ? why : null;
+                if (stop && !stopSent)
+                {
+                    try { await game.Client.Stop(); stopSent = true; }
+                    catch (Exception e) when (PluginClient.IsSilent(e)) { }
+                }
+                if (s.State == LinkState.Ready)
+                {
+                    results = s.Status.Results;
+                    step = s.Status.Step;
+                    if (s.Status.Idle)
+                    {
+                        var at = stop ? -1 : results.FindIndex(r => r.Restart);
+                        Kept.AddRange(at < 0 ? results : results.Take(at));
+                        if (at < 0) return null;
+                        broken.AddRange(results.Skip(at));
+                        return results[at].Detail;
+                    }
+                }
+                if (s.Dialog != dialog)
+                {
+                    dialog = s.Dialog;
+                    if (dialog != null) log.Warn("游戏弹着系统消息框，要点掉才能继续：" + dialog);
+                }
+                var minutes = $"{s.Quiet.TotalMinutes:0} 分钟";
+                if (s.Quiet < limits.Stall) warned = false;
+                else if (!warned)
+                {
+                    warned = true;
+                    log.Warn("已经 " + minutes + "没有进展");
+                }
+                if (s.State == LinkState.Silent && s.Quiet > limits.Silent)
+                {
+                    var problem = s.Dialog != null ? "游戏弹着系统消息框，没人处理：" + s.Dialog : "游戏 " + minutes + "没有响应";
+                    Cut(problem);
+                    throw new GiveUp(s.Dialog != null ? RunReport.NeedsHuman : 0, problem);
+                }
+            }
+        }
+
+        /// <summary>请插件正常退出游戏，等它真的退出。不会强行结束进程。</summary>
+        async Task Close()
+        {
+            Phase = "关闭游戏";
+            var since = DateTime.UtcNow;
+            var asked = false;
+            while (true)
+            {
+                var s = await link.Next();
+                if (s.State == LinkState.NoGame) { log.Info("游戏已关闭"); return; }
+                if (!asked && s.Client != null)
+                    try { await s.Client.Quit(); asked = true; }
+                    catch (Exception e) when (PluginClient.IsSilent(e) || e is PluginError) { }
+                if (DateTime.UtcNow - since > limits.Exit) throw new GiveUp(RunReport.Failed, "没能关掉游戏，请手动关闭");
+            }
+        }
+    }
+}

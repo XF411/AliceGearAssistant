@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="GameDir.props" />
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>AliceGearAssistant</AssemblyName>
+    <RootNamespace>AliceGearAssistant</RootNamespace>
+    <Version>0.1.0</Version>
+    <PathMap>$(MSBuildProjectDirectory)=/src</PathMap>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="$(AgaBepInEx)\BepInEx.dll" Private="false" />
+    <Reference Include="$(AgaBepInEx)\0Harmony.dll" Private="false" />
+    <!-- 只引用引擎程序集。游戏自己的类一律走 Game/ 里的反射封装 -->
+    <Reference Include="$(AgaManaged)\UnityEngine.dll" Private="false" />
+    <Reference Include="$(AgaManaged)\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="$(AgaManaged)\UnityEngine.InputLegacyModule.dll" Private="false" />
+    <Reference Include="$(AgaManaged)\UnityEngine.UI.dll" Private="false" />
+    <Reference Include="$(AgaManaged)\UnityEngine.UIModule.dll" Private="false" />
+  </ItemGroup>
+</Project>
