@@ -113,6 +113,9 @@ namespace AliceGearAssistant
         {
             var pageSince = Clock.Now;
             var lastPage = "";
+            var follow = ctx.Option("followGuides", true);
+            var guided = double.MinValue;
+            var steps = 0;
             while (true)
             {
                 Runner.ThrowIfStopping();
@@ -123,6 +126,17 @@ namespace AliceGearAssistant
 
                 var page = GameState.PageName;
                 if (page != lastPage) { lastPage = page; pageSince = Clock.Now; }
+
+                // 新解锁功能的引导会挡住整个主页，跟着它走完；它自己开的窗口和页面先别关
+                if (follow && GameState.BusyReason == null && Guide.Active)
+                {
+                    if (++steps > 150) throw TaskEnd.Blocked("新功能引导走了很久都没走完，请手动完成");
+                    ctx.Step("跟着新功能引导走");
+                    yield return Guide.Step();
+                    guided = pageSince = Clock.Now;
+                    continue;
+                }
+                if (Clock.Now - guided < 3) { yield return 0.1f; continue; }
 
                 if (Windows.Top() != null)
                 {

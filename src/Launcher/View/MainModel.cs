@@ -332,6 +332,7 @@ namespace AliceGearAssistant.Launcher
             new OptionItem(settings, Save, "auto_battle", "switchParty", true, "戦術計画書：需要时换编队", "每日任务要求用指定武器时，换一队符合的再出击。"),
             new OptionItem(settings, Save, "auto_battle", "evenIfFull", true, "戦術計画書：金币、贝壳到了上限也继续打", "超出的会丢掉。不勾就停下来告诉你。"),
             new OptionItem(settings, Save, "story", "skipStory", true, "推主线：跳过剧情", "用游戏自带的跳过按钮。不勾就一句一句点过去。"),
+            new OptionItem(settings, Save, "enter", "followGuides", true, "进主页：自动走完新解锁功能的引导", "引导会挡住主页。不勾就停下等你自己走。"),
             new OptionItem(settings, Save, "enter", "fullDownload", false, "进主页：游戏问要不要现在下载全部资源时，选是", "不勾就只下必需的，其余用到时再下。"),
         };
 

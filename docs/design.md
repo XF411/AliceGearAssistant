@@ -51,6 +51,7 @@
 
 | 选项 | 默认 | 作用 |
 |---|---|---|
+| `enter.followGuides` | true | 主页有新解锁功能的引导时，自动跟着走完 |
 | `enter.fullDownload` | false | 标题阶段问要不要现在下载全部资源时选“是” |
 | `auto_battle.stage` | 空 | 指定打哪一关，写主线关卡的表内 ID；空着就打最新能打的 |
 | `auto_battle.switchParty` | true | 为了指定武器、指定角色的每日任务换编队 |
