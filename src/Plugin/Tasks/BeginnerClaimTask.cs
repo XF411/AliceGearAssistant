@@ -38,7 +38,7 @@ namespace AliceGearAssistant
 
         public override string Id => "beginner_claim";
         public override string Name => "领新手任务";
-        public override string Desc => "逐条领取新手任务里已达成的奖励。会超过持有上限的不领。";
+        public override string Desc => "已达成的新手任务";
         public override int Order => 40;
         /// <summary>第一次领可能有二三十条。</summary>
         public override float TimeoutSeconds => 900;

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Windows;
 using System.Windows.Media;
 
 namespace AliceGearAssistant.Launcher
@@ -21,11 +20,10 @@ namespace AliceGearAssistant.Launcher
         }
     }
 
-    /// <summary>颜色。每种状态都另有文字，不只靠颜色区分。</summary>
-    static class Tones
+    /// <summary>“本轮”里每种状态的小标签和底色。标签照游戏的写法用英文，鼠标停上去有中文。</summary>
+    static class Marks
     {
-        public static readonly Brush Good = Solid("#1F7A4A"), Busy = Solid("#2C66C9"), Warn = Solid("#A35F00"), Bad = Solid("#B83232"), Quiet = Solid("#5E6B79"), Off = Solid("#A9B3BE");
-        public static readonly Brush GoodFill = Solid("#E3F3EA"), BusyFill = Solid("#E2ECFB"), WarnFill = Solid("#FDEFD6"), BadFill = Solid("#FBE4E4"), QuietFill = Solid("#EDF0F3");
+        static readonly Brush Good = Solid("#0A8F6A"), Quiet = Solid("#7F858C"), Warn = Solid("#B85F00"), Bad = Solid("#D8142F"), Busy = new LinearGradientBrush(Color.FromRgb(0, 0x8E, 0xEA), Color.FromRgb(0, 0xB4, 0xF5), 0);
 
         static Brush Solid(string color)
         {
@@ -34,21 +32,20 @@ namespace AliceGearAssistant.Launcher
             return b;
         }
 
-        /// <summary>状态的中文、字色、底色。</summary>
-        public static (string label, Brush tone, Brush fill) Of(string status)
+        public static (string label, string tag, Brush fill) Of(string status)
         {
             switch (status)
             {
-                case "running": return ("进行中", Busy, BusyFill);
-                case "waiting": return ("等待", Quiet, QuietFill);
-                case "done": return ("完成", Good, GoodFill);
-                case "nothing": return ("没有可做", Good, GoodFill);
-                case "locked": return ("未解锁", Quiet, QuietFill);
-                case "maintenance": return ("维护中", Warn, WarnFill);
-                case "skipped": return ("没执行", Quiet, QuietFill);
-                case "blocked": return ("要你处理", Warn, WarnFill);
-                case "failed": return ("失败", Bad, BadFill);
-                default: return (status, Quiet, QuietFill);
+                case "running": return ("进行中", "NOW", Busy);
+                case "waiting": return ("等待", "WAIT", Quiet);
+                case "done": return ("完成", "CLEAR", Good);
+                case "nothing": return ("没有可做", "CLEAR", Good);
+                case "locked": return ("未解锁", "LOCK", Quiet);
+                case "maintenance": return ("维护中", "MAINTE", Warn);
+                case "skipped": return ("没执行", "SKIP", Quiet);
+                case "blocked": return ("要你处理", "CHECK", Warn);
+                case "failed": return ("失败", "FAILED", Bad);
+                default: return (status, status.ToUpperInvariant(), Quiet);
             }
         }
     }
@@ -65,7 +62,21 @@ namespace AliceGearAssistant.Launcher
             Info = info;
             this.settings = settings;
             this.changed = changed;
+            Art.Now.PropertyChanged += (_, __) => Changed(nameof(Icon));
         }
+
+        /// <summary>读不到官方图标时，用系统图标字体里的一个符号代替。</summary>
+        static readonly Dictionary<string, string> glyphs = new Dictionary<string, string>
+        {
+            ["enter"] = "\uE80F", ["inbox"] = "\uE7B8", ["mission_claim"] = "\uE9D5", ["beginner_claim"] = "\uE82D", ["free_gacha"] = "\uE8FA",
+            ["gear_shop_free"] = "\uE7BF", ["analyze"] = "\uE721", ["auto_battle"] = "\uE945", ["verify"] = "\uE73A", ["story"] = "\uE82D",
+        };
+
+        bool running;
+        public ImageSource Icon => Art.Now[(On ? "" : "gray_") + Info.Id];
+        public string Glyph => glyphs.TryGetValue(Info.Id, out var g) ? g : "\uE7C1";
+        /// <summary>正在跑的就是这一项，卡片亮起来。</summary>
+        public bool Running { get => running; set => Set(ref running, value); }
 
         public string Name => Info.Name;
         public string Desc => Info.Desc;
@@ -75,7 +86,7 @@ namespace AliceGearAssistant.Launcher
         public bool On
         {
             get => settings.IsOn(Info);
-            set { settings.Tasks[Info.Id] = value; Changed(); changed(); }
+            set { settings.Tasks[Info.Id] = value; Changed(); Changed(nameof(Icon)); changed(); }
         }
     }
 
@@ -98,7 +109,10 @@ namespace AliceGearAssistant.Launcher
             this.fallback = fallback;
             Label = label;
             Hint = hint;
+            Art.Now.PropertyChanged += (_, __) => Changed(nameof(Icon));
         }
+
+        public ImageSource Icon => Art.Now[task];
 
         public bool On
         {
@@ -112,7 +126,9 @@ namespace AliceGearAssistant.Launcher
     {
         string name, status, detail, took;
 
-        public string Name { get => name; set => Set(ref name, value); }
+        public string Name { get => name; set { if (Set(ref name, value)) Changed(nameof(Spoken)); } }
+        /// <summary>给读屏软件的：状态加任务名。</summary>
+        public string Spoken => Label + "：" + Name;
         public string Detail { get => detail; set => Set(ref detail, value); }
         public string Took { get => took; set => Set(ref took, value); }
         public string Status
@@ -122,15 +138,30 @@ namespace AliceGearAssistant.Launcher
             {
                 if (!Set(ref status, value)) return;
                 Changed(nameof(Label));
-                Changed(nameof(Tone));
+                Changed(nameof(Spoken));
+                Changed(nameof(Tag));
                 Changed(nameof(Fill));
-                Changed(nameof(Weight));
             }
         }
 
-        public string Label => Tones.Of(status).label;
-        public Brush Tone => Tones.Of(status).tone;
-        public Brush Fill => Tones.Of(status).fill;
-        public FontWeight Weight => status == "running" ? FontWeights.SemiBold : FontWeights.Normal;
+        public string Label => Marks.Of(status).label;
+        public string Tag => Marks.Of(status).tag;
+        public Brush Fill => Marks.Of(status).fill;
+    }
+
+    /// <summary>可以选的看板角色。</summary>
+    public sealed class CharacterItem : Bindable
+    {
+        public CharacterItem(int number)
+        {
+            Number = number;
+            Art.Now.PropertyChanged += (_, __) => Changed(nameof(Image));
+        }
+
+        bool on;
+        public int Number { get; }
+        public string Name => "看板角色 " + Number;
+        public ImageSource Image => Art.Now["chr" + Number];
+        public bool On { get => on; set => Set(ref on, value); }
     }
 }

@@ -38,14 +38,14 @@ namespace AliceGearAssistant.Launcher.Tests
             var only = Arg(args, "--only");
             var tests = new Dictionary<string, Action>
             {
-                ["plan"] = PlanTests, ["schedule"] = ScheduleTests, ["settings"] = SettingsTests, ["folder"] = FolderTests, ["report"] = ReportTests,
-                ["run"] = RunTests, ["trouble"] = TroubleTests, ["cli"] = CliTests, ["window"] = () => WindowTests.Run(Arg(args, "--shots"), Fresh, () => StopFake()),
+                ["plan"] = PlanTests, ["schedule"] = ScheduleTests, ["settings"] = SettingsTests, ["folder"] = FolderTests, ["install"] = () => InstallTests.Run(work), ["report"] = ReportTests,
+                ["run"] = RunTests, ["trouble"] = TroubleTests, ["cli"] = CliTests, ["edge"] = () => WindowTests.Edge(Fresh, StopFake), ["window"] = () => WindowTests.Run(Arg(args, "--shots"), Arg(args, "--art"), Fresh, () => StopFake()),
             };
             try
             {
                 foreach (var t in tests)
                 {
-                    if (only != null && t.Key != only) continue;
+                    if (only != null && t.Key != only || only == null && t.Key == "edge") continue;      // 一个进程里只能有一个 WPF 程序，edge 要单独跑
                     var clock = Stopwatch.StartNew();
                     try { t.Value(); }
                     catch (Exception e) { Check(t.Key + " 抛出异常", false, e.ToString()); }
@@ -73,10 +73,10 @@ namespace AliceGearAssistant.Launcher.Tests
             File.WriteAllText(Path.Combine(root, "scenario.txt"), scenario);
             Directory.CreateDirectory(Path.GetDirectoryName(GameFolder.Bundled));
             File.Copy(Path.Combine(bin, "plugin", "AliceGearAssistant.dll"), GameFolder.Bundled);
-            new GameFolder(root).InstallPlugin();
+            new GameFolder(root).Install();
         }
 
-        static byte[] Pe(ushort machine)
+        internal static byte[] Pe(ushort machine)
         {
             var b = new byte[0x60];
             b[0x3C] = 0x40;
@@ -197,7 +197,7 @@ namespace AliceGearAssistant.Launcher.Tests
         {
             Fresh("normal");
             var f = new GameFolder(root);
-            Check("都装好了", GameFolder.IsGame(root) && f.LoaderProblem() == null && f.Plugin() == PluginState.Ready, f.LoaderProblem() + f.Plugin());
+            Check("都装好了", GameFolder.IsGame(root) && f.Ready, f.Conflict() + f.Loader() + f.Plugin());
             Check("版本号", f.InstalledVersion?.StartsWith("0.") == true, f.InstalledVersion);
 
             var cnf = Path.Combine(work, "dmmgame.cnf");
@@ -211,27 +211,12 @@ namespace AliceGearAssistant.Launcher.Tests
 
             File.WriteAllText(Path.Combine(f.PluginDir, "AliceGearAssistant.dll"), "旧的");
             Check("插件不一样", f.Plugin() == PluginState.Outdated);
-            f.InstallPlugin();
+            f.Install();
             Check("更新插件", f.Plugin() == PluginState.Ready);
             var other = Directory.CreateDirectory(Path.Combine(root, "BepInEx", "plugins", "别的插件")).FullName;
-            f.RemovePlugin();
-            f.RemovePlugin();
+            f.Remove();
             Check("只移除自己的", f.Plugin() == PluginState.Missing && !Directory.Exists(f.PluginDir) && Directory.Exists(other));
 
-            var ini = Path.Combine(root, "doorstop_config.ini");
-            File.WriteAllText(ini, "[General]\r\nenabled=false\r\n");
-            Check("加载器被关掉", f.LoaderProblem()?.Contains("enabled") == true);
-            File.WriteAllText(ini, "[General]\r\nenabled=true\r\n");
-            File.WriteAllBytes(Path.Combine(root, "winhttp.dll"), Pe(0x14C));
-            Check("32 位的加载器", f.LoaderProblem()?.Contains("32 位") == true);
-            File.WriteAllText(Path.Combine(root, "BepInEx", "core", "BepInEx.Core.dll"), "");
-            Check("BepInEx 6", f.LoaderProblem()?.Contains("BepInEx 6") == true);
-            File.Delete(Path.Combine(root, "BepInEx", "core", "BepInEx.Core.dll"));
-            File.Delete(Path.Combine(root, "winhttp.dll"));
-            string refused = null;
-            try { f.InstallPlugin(); }
-            catch (UserError e) { refused = e.Message; }
-            Check("没有 BepInEx 就不装", refused?.Contains("没有 BepInEx 5") == true && f.Plugin() == PluginState.Missing, refused);
         }
 
         static void ReportTests()
@@ -267,9 +252,9 @@ namespace AliceGearAssistant.Launcher.Tests
             var pid = GameProcess.Find(root);
             Check("没要求就不关游戏", pid != 0);
             string refused = null;
-            try { new GameFolder(root).InstallPlugin(); }
+            try { new GameFolder(root).Install(); }
             catch (UserError e) { refused = e.Message; }
-            Check("游戏开着时不动插件文件", refused?.Contains("正在运行") == true, refused);
+            Check("游戏开着时不动插件文件", refused?.Contains("游戏还开着") == true, refused);
             (r, log) = Play("inbox,verify", exit: false);
             Check("游戏已经开着就直接用", r.ExitCode == 0 && GameProcess.Find(root) == pid && Show(r) == "inbox:done,verify:done", Show(r) + r.Problem);
             (r, _) = Play("nope", exit: false);
@@ -338,7 +323,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Check("已经有一轮在跑", r.ExitCode == RunReport.Busy, r.ExitCode + r.Problem);
 
             StopFake();
-            new GameFolder(root).RemovePlugin();
+            new GameFolder(root).Remove();
             (r, _) = Play("inbox");
             Check("没装插件就不启动游戏", r.ExitCode == 4 && r.Problem.Contains("没有安装") && GameProcess.Find(root) == 0, r.Problem);
 
@@ -353,8 +338,7 @@ namespace AliceGearAssistant.Launcher.Tests
             // 把程序复制到单独的目录，连同 local/ 一起测
             var app = Directory.CreateDirectory(Path.Combine(work, "app")).FullName;
             File.Copy(Path.Combine(bin, "AliceGearAssistant.exe"), Path.Combine(app, "AliceGearAssistant.exe"));
-            Directory.CreateDirectory(Path.Combine(app, "plugin"));
-            File.Copy(GameFolder.Bundled, Path.Combine(app, "plugin", "AliceGearAssistant.dll"));
+            Directory.CreateDirectory(Path.Combine(app, "local"));      // 有这个文件夹，设置和日志就放在程序旁边
 
             (int code, string output, string error) Cli(string args)
             {
@@ -370,11 +354,14 @@ namespace AliceGearAssistant.Launcher.Tests
 
             var (code, o, e) = Cli("--check --game \"" + root + "\"");
             Check("--check", code == 0 && Json.Parse(o).Text("plugin") == "ready" && Json.Parse(o).Text("gameDir") == root, code + o + e);
-            new GameFolder(root).RemovePlugin();
+            new GameFolder(root).Remove();
             (code, o, e) = Cli("--check --game \"" + root + "\"");
             Check("--check 没装插件", code == 4 && Json.Parse(o).Text("plugin") == "missing", code + o);
             (code, o, e) = Cli("--install --game \"" + root + "\"");
             Check("--install", code == 0 && new GameFolder(root).Plugin() == PluginState.Ready, code + o + e);
+            (code, o, e) = Cli("--uninstall --game \"" + root + "\"");
+            Check("--uninstall", code == 0 && new GameFolder(root).Plugin() == PluginState.Missing, code + o + e);
+            Cli("--install --game \"" + root + "\"");
             (code, o, e) = Cli("--run inbox,free_gacha --exit --game \"" + root + "\"");
             var json = Json.Parse(o);
             Check("--run", code == 0 && json.Flag("ok") && json.Items("results").Count == 2 && json.Items("results")[0].Text("detail") == "领取 12 件，剩 0 件" && GameProcess.Find(root) == 0, code + o + e);

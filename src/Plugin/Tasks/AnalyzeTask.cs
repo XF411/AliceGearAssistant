@@ -30,7 +30,7 @@ namespace AliceGearAssistant
 
         public override string Id => "analyze";
         public override string Name => "解析贝壳";
-        public override string Desc => "把贝壳放满空着的解析槽。不出售、不用电池、不花货币。";
+        public override string Desc => "放满空槽，不用电池和货币";
         public override int Order => 70;
         public override ApiGroup[] Needs => new[] { api, ScrollList.Api };
 

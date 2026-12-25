@@ -1,230 +1,313 @@
 <Window x:Class="AliceGearAssistant.Launcher.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="{Binding Title}" Icon="/AliceGearAssistant;component/app.ico" Width="1040" Height="720" MinWidth="860" MinHeight="560"
-        Background="{StaticResource Back}" FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="13"
+        xmlns:a="clr-namespace:AliceGearAssistant.Launcher"
+        Title="{Binding Title}" Icon="/AliceGearAssistant;component/app.ico" Width="1080" Height="740" MinWidth="900" MinHeight="520"
+        Background="White" FontFamily="{StaticResource Round}" FontWeight="Medium" FontSize="13" Foreground="{StaticResource Ink}"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal" WindowStartupLocation="CenterScreen">
-  <Window.Resources>
-    <BooleanToVisibilityConverter x:Key="Show" />
-  </Window.Resources>
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="66" ResizeBorderThickness="6" GlassFrameThickness="0,0,0,1" CornerRadius="0" UseAeroCaptionButtons="False" />
+  </WindowChrome.WindowChrome>
   <Window.TaskbarItemInfo>
     <TaskbarItemInfo ProgressState="{Binding TaskbarState}" ProgressValue="{Binding Progress}" />
   </Window.TaskbarItemInfo>
-  <Grid>
+  <Grid x:Name="body">
     <Grid.RowDefinitions>
-      <RowDefinition Height="Auto" />
-      <RowDefinition Height="Auto" />
-      <RowDefinition />
+      <RowDefinition Height="26" /><RowDefinition Height="46" /><RowDefinition Height="92" /><RowDefinition /><RowDefinition Height="88" />
     </Grid.RowDefinitions>
 
-    <!-- 顶部：这一轮怎么样了 -->
-    <Border Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="24,18,24,0">
-      <StackPanel>
-        <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-          <StackPanel>
-            <StackPanel Orientation="Horizontal">
-              <Ellipse Width="10" Height="10" Fill="{Binding Tone}" VerticalAlignment="Center" Margin="0,2,10,0" />
-              <TextBlock Text="{Binding Headline}" FontSize="21" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-            </StackPanel>
-            <TextBlock Text="{Binding Subline}" ToolTip="{Binding Subline}" Style="{StaticResource SoftText}" FontSize="13" Margin="20,4,16,0" TextWrapping="Wrap" MaxHeight="38" MinHeight="18" TextTrimming="CharacterEllipsis" />
-          </StackPanel>
-          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-            <Button Content="{Binding WindowButton}" Click="ToggleGame" Height="36" Margin="0,0,10,0" Visibility="{Binding HasWindow, Converter={StaticResource Show}}" />
-            <Button Content="开始" Click="Start" Style="{StaticResource Primary}" Visibility="{Binding CanStart, Converter={StaticResource Show}}" />
-            <Button Content="{Binding StopButton}" Click="Stop" Height="36" MinWidth="104" IsEnabled="{Binding CanStop}" Visibility="{Binding IsRunning, Converter={StaticResource Show}}" />
-          </StackPanel>
+    <!-- 顶上的白色状态条：标志、时钟、信号灯、窗口按钮 -->
+    <Grid Panel.ZIndex="3">
+      <Grid.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FCFDFC" Offset="0" /><GradientStop Color="#EFEFEF" Offset="1" /></LinearGradientBrush></Grid.Background>
+      <Image Source="{Binding [logo], Source={x:Static a:Art.Now}}" Height="20" HorizontalAlignment="Left" Margin="9,0,0,0" Opacity="0.75" RenderOptions.BitmapScalingMode="HighQuality" />
+      <a:ArtText HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0" Text="ALICE GEAR ASSISTANT" Fill="#8A8A8A" Spacing="2" TextBlock.FontFamily="{StaticResource En}" TextBlock.FontSize="9.5" TextBlock.FontWeight="SemiBold">
+        <a:ArtText.Style>
+          <Style TargetType="a:ArtText">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers><DataTrigger Binding="{Binding [logo], Source={x:Static a:Art.Now}}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+          </Style>
+        </a:ArtText.Style>
+      </a:ArtText>
+      <TextBlock Text="{Binding Clock}" FontFamily="{StaticResource En}" FontWeight="Bold" FontSize="17" Foreground="#4A4A4A" HorizontalAlignment="Center" VerticalAlignment="Center" />
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Grid Width="20" Margin="0,0,5,0">
+          <Ellipse Width="10" Height="10" Fill="{Binding LinkFill}">
+            <Ellipse.Style>
+              <Style TargetType="Ellipse">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers><DataTrigger Binding="{Binding LinkImage}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+              </Style>
+            </Ellipse.Style>
+          </Ellipse>
+          <Image Source="{Binding LinkImage}" Height="19" RenderOptions.BitmapScalingMode="HighQuality" />
         </Grid>
-        <DockPanel Margin="20,14,0,0">
-          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,0,0,8">
-            <Ellipse Width="8" Height="8" Fill="{Binding GameTone}" VerticalAlignment="Center" Margin="0,1,6,0" />
-            <TextBlock Text="{Binding GameText}" Style="{StaticResource SoftText}" VerticalAlignment="Center" />
-          </StackPanel>
-          <StackPanel Orientation="Horizontal">
-            <RadioButton x:Name="dailyTab" Content="日常" Style="{StaticResource Tab}" IsChecked="True" Margin="0,0,24,0" />
-            <RadioButton x:Name="settingsTab" Content="设置" Style="{StaticResource Tab}" />
-          </StackPanel>
-        </DockPanel>
+        <TextBlock Text="{Binding LinkText}" FontSize="12" Foreground="#444444" VerticalAlignment="Center" Margin="0,0,12,0" />
+        <Button Style="{StaticResource Caption}" Tag="M0,5.5H10" Click="Minimize" ToolTip="最小化" AutomationProperties.Name="最小化" />
+        <Button Style="{StaticResource Caption}" Tag="M0.5,0.5H9.5V9.5H0.5Z" Click="Maximize" ToolTip="最大化" AutomationProperties.Name="最大化" />
+        <Button Style="{StaticResource Caption}" Tag="M0,0L10,10M10,0L0,10" Click="CloseWindow" ToolTip="关闭" AutomationProperties.Name="关闭窗口" />
       </StackPanel>
-    </Border>
-
-    <!-- 需要人处理的事 -->
-    <Border Grid.Row="1" Background="#FFF4E0" BorderBrush="#F0D29A" BorderThickness="0,0,0,1" Padding="24,10" Visibility="{Binding HasNotice, Converter={StaticResource Show}}">
-      <DockPanel>
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-          <Button Content="{Binding NoticeButton}" Click="NoticeAction" Margin="12,0,0,0" Visibility="{Binding HasNoticeButton, Converter={StaticResource Show}}" />
-          <Button Content="打开游戏目录" Click="OpenGameDir" Margin="8,0,0,0" Visibility="{Binding NoticeNeedsDir, Converter={StaticResource Show}}" />
-        </StackPanel>
-        <TextBlock Text="{Binding Notice}" Foreground="#6B4700" TextWrapping="Wrap" VerticalAlignment="Center" MaxHeight="72" TextTrimming="CharacterEllipsis" ToolTip="{Binding Notice}" />
-      </DockPanel>
-    </Border>
-
-    <!-- 日常 -->
-    <Grid Grid.Row="2" Margin="24,16,24,20" Visibility="{Binding IsChecked, ElementName=dailyTab, Converter={StaticResource Show}}">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="284" /><ColumnDefinition Width="16" /><ColumnDefinition /></Grid.ColumnDefinitions>
-      <DockPanel>
-        <Border DockPanel.Dock="Bottom" Style="{StaticResource CardBox}" Margin="0,16,0,0">
-          <StackPanel>
-            <StackPanel Orientation="Horizontal">
-              <CheckBox IsChecked="{Binding ScheduleOn}" Content="每天" />
-              <TextBox Text="{Binding ScheduleTime, UpdateSourceTrigger=LostFocus}" Width="58" Margin="8,0" TextAlignment="Center" MaxLength="5" KeyDown="Commit" AutomationProperties.Name="每日定时时间" />
-              <TextBlock Text="自动开始" VerticalAlignment="Center" />
-            </StackPanel>
-            <TextBlock Text="{Binding ScheduleHint}" Style="{StaticResource SoftText}" Margin="28,4,0,0" TextWrapping="Wrap" />
-            <CheckBox IsChecked="{Binding ExitGame}" Content="跑完关闭游戏" Margin="0,10,0,0" />
-          </StackPanel>
-        </Border>
-        <Border Style="{StaticResource CardBox}" Padding="16,12,6,8">
-          <DockPanel>
-            <DockPanel DockPanel.Dock="Top" Margin="0,0,10,8">
-              <Button DockPanel.Dock="Right" Content="恢复默认" Click="ResetTasks" Style="{StaticResource Link}" VerticalAlignment="Center" />
-              <TextBlock Text="任务" Style="{StaticResource CardTitle}" />
-            </DockPanel>
-            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-              <ItemsControl ItemsSource="{Binding Tasks}" Focusable="False">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <CheckBox IsChecked="{Binding On}" Margin="0,5,8,5" ToolTip="{Binding Tip}" ToolTipService.InitialShowDelay="300" AutomationProperties.Name="{Binding Name}">
-                      <StackPanel>
-                        <TextBlock Text="{Binding Name}" />
-                        <TextBlock Text="{Binding Desc}" Style="{StaticResource SoftText}" TextTrimming="CharacterEllipsis" Visibility="{Binding HasDesc, Converter={StaticResource Show}}" />
-                      </StackPanel>
-                    </CheckBox>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </ScrollViewer>
-          </DockPanel>
-        </Border>
-      </DockPanel>
-
-      <Grid Grid.Column="2">
-        <Grid.RowDefinitions><RowDefinition Height="1.5*" /><RowDefinition Height="16" /><RowDefinition /></Grid.RowDefinitions>
-        <Border Style="{StaticResource CardBox}" Padding="16,12,6,8">
-          <DockPanel>
-            <DockPanel DockPanel.Dock="Top" Margin="0,0,10,8">
-              <TextBlock DockPanel.Dock="Right" Text="{Binding StepsNote}" Style="{StaticResource SoftText}" VerticalAlignment="Center" />
-              <TextBlock Text="{Binding StepsTitle}" Style="{StaticResource CardTitle}" />
-            </DockPanel>
-            <Grid>
-              <TextBlock Text="还没有跑过。勾好左边的任务，点右上角的“开始”。" Style="{StaticResource SoftText}" Visibility="{Binding NoSteps, Converter={StaticResource Show}}" />
-              <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-                <ItemsControl x:Name="stepList" ItemsSource="{Binding Steps}" Focusable="False">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <Grid Margin="0,4,8,4">
-                        <Grid.ColumnDefinitions>
-                          <ColumnDefinition Width="76" /><ColumnDefinition Width="144" /><ColumnDefinition /><ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <Border Background="{Binding Fill}" CornerRadius="4" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="7,2">
-                          <TextBlock Text="{Binding Label}" Foreground="{Binding Tone}" FontSize="12" />
-                        </Border>
-                        <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Top" Margin="0,1,8,0" TextTrimming="CharacterEllipsis" FontWeight="{Binding Weight}" />
-                        <TextBlock Grid.Column="2" Text="{Binding Detail}" Style="{StaticResource SoftText}" FontSize="13" TextWrapping="Wrap" Margin="0,1,12,0" />
-                        <TextBlock Grid.Column="3" Text="{Binding Took}" Style="{StaticResource SoftText}" Margin="0,2,0,0" />
-                      </Grid>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </ScrollViewer>
-            </Grid>
-          </DockPanel>
-        </Border>
-        <Border Grid.Row="2" Style="{StaticResource CardBox}" Padding="16,12,6,8">
-          <DockPanel>
-            <DockPanel DockPanel.Dock="Top" Margin="0,0,10,8">
-              <Button DockPanel.Dock="Right" Content="打开日志文件夹" Click="OpenLogs" Style="{StaticResource Link}" VerticalAlignment="Center" />
-              <TextBlock Text="日志" Style="{StaticResource CardTitle}" />
-            </DockPanel>
-            <ListBox x:Name="logList" ItemsSource="{Binding Logs}" BorderThickness="0" Background="Transparent" SelectionMode="Extended" KeyDown="CopyLog"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel" AutomationProperties.Name="日志">
-              <ListBox.ItemContainerStyle>
-                <Style TargetType="ListBoxItem">
-                  <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                  <Setter Property="Template">
-                    <Setter.Value>
-                      <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="row" Background="Transparent" CornerRadius="3" Padding="2,1.5"><ContentPresenter /></Border>
-                        <ControlTemplate.Triggers>
-                          <Trigger Property="IsSelected" Value="True"><Setter TargetName="row" Property="Background" Value="#DFE9F8" /></Trigger>
-                        </ControlTemplate.Triggers>
-                      </ControlTemplate>
-                    </Setter.Value>
-                  </Setter>
-                </Style>
-              </ListBox.ItemContainerStyle>
-              <ListBox.ItemTemplate>
-                <DataTemplate>
-                  <DockPanel>
-                    <TextBlock Text="{Binding Clock}" Style="{StaticResource SoftText}" Margin="0,0,10,0" />
-                    <TextBlock x:Name="text" Text="{Binding Text}" FontSize="12" TextWrapping="Wrap" />
-                  </DockPanel>
-                  <DataTemplate.Triggers>
-                    <DataTrigger Binding="{Binding Level}" Value="warn"><Setter TargetName="text" Property="Foreground" Value="#9A5B00" /></DataTrigger>
-                    <DataTrigger Binding="{Binding Level}" Value="error"><Setter TargetName="text" Property="Foreground" Value="#B83232" /></DataTrigger>
-                  </DataTemplate.Triggers>
-                </DataTemplate>
-              </ListBox.ItemTemplate>
-            </ListBox>
-          </DockPanel>
-        </Border>
-      </Grid>
     </Grid>
 
-    <!-- 设置 -->
-    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="{Binding IsChecked, ElementName=settingsTab, Converter={StaticResource Show}}">
-      <StackPanel Margin="24,16,24,20" MaxWidth="820" HorizontalAlignment="Left">
-        <Border Style="{StaticResource CardBox}">
-          <Grid>
-            <Grid.ColumnDefinitions><ColumnDefinition Width="96" /><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-            <Grid.RowDefinitions><RowDefinition MinHeight="44" /><RowDefinition MinHeight="44" /><RowDefinition MinHeight="44" /></Grid.RowDefinitions>
-            <TextBlock Text="游戏目录" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="{Binding DirText}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,16,0" />
-            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
-              <Button Content="自动查找" Click="DetectDir" Margin="0,0,8,0" />
-              <Button Content="选择…" Click="PickDir" />
-            </StackPanel>
-            <TextBlock Grid.Row="1" Text="BepInEx" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding LoaderText}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,16,0" />
-            <Button Grid.Row="1" Grid.Column="2" Content="打开官方发布页" Click="OpenLoaderPage" VerticalAlignment="Center" HorizontalAlignment="Right" />
-            <TextBlock Grid.Row="2" Text="插件" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding PluginText}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,16,0" />
-            <StackPanel Grid.Row="2" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
-              <Button Content="移除" Click="RemovePlugin" Margin="0,0,8,0" Visibility="{Binding PluginInstalled, Converter={StaticResource Show}}" />
-              <Button Content="{Binding InstallButton}" Click="InstallPlugin" IsEnabled="{Binding CanInstall}" />
-            </StackPanel>
-          </Grid>
-        </Border>
-        <Border Style="{StaticResource CardBox}" Margin="0,16,0,0">
-          <StackPanel>
-            <CheckBox IsChecked="{Binding Minimize}" Content="启动游戏后自动最小化" />
-            <TextBlock Text="不会切换你正在用的窗口。只处理由本程序启动的游戏。" Style="{StaticResource SoftText}" Margin="28,2,0,12" TextWrapping="Wrap" />
-            <CheckBox IsChecked="{Binding Restart}" Content="游戏中途退出时，重启并接着跑" />
-            <TextBlock Text="最多重启 2 次。已经做完的任务不会重跑。" Style="{StaticResource SoftText}" Margin="28,2,0,0" TextWrapping="Wrap" />
+    <!-- 深色标题条 -->
+    <Grid Grid.Row="1" Background="{StaticResource Bar}">
+      <Image Source="{Binding [map], Source={x:Static a:Art.Now}}" HorizontalAlignment="Right" Height="46" />
+      <Rectangle Height="1" Fill="#151415" VerticalAlignment="Top" />
+      <StackPanel Orientation="Horizontal" Margin="142,0,0,0" VerticalAlignment="Center">
+        <Rectangle Width="5" Height="22" RadiusX="1" RadiusY="1" Fill="{StaticResource Glow}" Margin="0,0,12,0" />
+        <TextBlock x:Name="pageTitle" FontSize="23" FontWeight="ExtraBold" Foreground="White" VerticalAlignment="Center" />
+        <a:ArtText x:Name="pageEn" Fill="#9AA0A6" Spacing="2" TextBlock.FontFamily="{StaticResource En}" TextBlock.FontSize="9" TextBlock.FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="14,0,0,5" />
+      </StackPanel>
+      <Button Content="{Binding WindowButton}" Click="ToggleGame" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,16,0" WindowChrome.IsHitTestVisibleInChrome="True" Visibility="{Binding ShowWindowButton, Converter={StaticResource Show}}" />
+    </Grid>
+
+    <!-- 提示条：平时绿线黑底，运行中换成自动出击页的黑底青线，要人处理时是橙色 -->
+    <Border x:Name="guide" Grid.Row="2" BorderThickness="0,2" ClipToBounds="True">
+      <Border.Style>
+        <Style TargetType="Border">
+          <Setter Property="BorderBrush" Value="#DEFFA5" />
+          <Setter Property="Background"><Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#182D10" Offset="0" /><GradientStop Color="#101610" Offset="0.45" /><GradientStop Color="#183010" Offset="1" /></LinearGradientBrush></Setter.Value></Setter>
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding Mood}" Value="run">
+              <Setter Property="BorderBrush" Value="#3CFFF8" />
+              <Setter Property="Background"><Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#000000" Offset="0" /><GradientStop Color="#000C18" Offset="0.5" /><GradientStop Color="#081C31" Offset="1" /></LinearGradientBrush></Setter.Value></Setter>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mood}" Value="warn">
+              <Setter Property="BorderBrush" Value="#FFC24A" />
+              <Setter Property="Background"><Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#3A2408" Offset="0" /><GradientStop Color="#1A1208" Offset="0.45" /><GradientStop Color="#3A2408" Offset="1" /></LinearGradientBrush></Setter.Value></Setter>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Mood}" Value="bad">
+              <Setter Property="BorderBrush" Value="#FF6B78" />
+              <Setter Property="Background"><Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#3A0D14" Offset="0" /><GradientStop Color="#1A080B" Offset="0.45" /><GradientStop Color="#3A0D14" Offset="1" /></LinearGradientBrush></Setter.Value></Setter>
+            </DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </Border.Style>
+      <Grid>
+        <Grid IsHitTestVisible="False">
+          <Grid.Style>
+            <Style TargetType="Grid">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers><DataTrigger Binding="{Binding Mood}" Value="run"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+            </Style>
+          </Grid.Style>
+          <Rectangle Fill="{StaticResource Grid}"><Rectangle.OpacityMask><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#00000000" Offset="0" /><GradientStop Color="#FF000000" Offset="1" /></LinearGradientBrush></Rectangle.OpacityMask></Rectangle>
+          <Canvas HorizontalAlignment="Right" Width="410">
+            <Ellipse Width="352" Height="352" Canvas.Left="30" Canvas.Top="14" Stroke="#663CFFF8" StrokeThickness="2" />
+            <Ellipse Width="396" Height="396" Canvas.Left="8" Canvas.Top="-8" Stroke="#2E3CFFF8" StrokeThickness="1" />
+          </Canvas>
+        </Grid>
+        <DockPanel Margin="142,0,22,0">
+          <Button DockPanel.Dock="Right" Style="{StaticResource Pink}" Content="{Binding NoticeButton}" Click="NoticeAction" Height="42" MinWidth="104" Margin="18,0,0,0" VerticalAlignment="Center" Visibility="{Binding HasNoticeButton, Converter={StaticResource Show}}" />
+          <StackPanel DockPanel.Dock="Right" Width="250" VerticalAlignment="Center" Margin="18,0,0,0" Visibility="{Binding ShowGauge, Converter={StaticResource Show}}">
+            <DockPanel Margin="0,0,0,5">
+              <a:ArtText DockPanel.Dock="Right" Text="{Binding GaugeTime}" Fill="{Binding BorderBrush, ElementName=guide}" Spacing="1.4" TextBlock.FontFamily="{StaticResource En}" TextBlock.FontSize="9" TextBlock.FontWeight="SemiBold" />
+              <a:ArtText Text="{Binding GaugeLabel}" Fill="{Binding BorderBrush, ElementName=guide}" Spacing="1.8" TextBlock.FontFamily="{StaticResource En}" TextBlock.FontSize="8.5" TextBlock.FontWeight="SemiBold" HorizontalAlignment="Left" />
+            </DockPanel>
+            <ProgressBar Value="{Binding Progress, Mode=OneWay}" Tag="{Binding GaugeText}" AutomationProperties.Name="本轮进度" />
           </StackPanel>
-        </Border>
-        <Border Style="{StaticResource CardBox}" Margin="0,16,0,0">
-          <StackPanel>
-            <TextBlock Text="任务选项" Style="{StaticResource CardTitle}" Margin="0,0,0,10" />
-            <ItemsControl ItemsSource="{Binding Options}" Focusable="False">
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="{Binding SayTitle}" ToolTip="{Binding SayTitle}" FontSize="19" FontWeight="ExtraBold" TextTrimming="CharacterEllipsis">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Foreground" Value="White" />
+                  <Style.Triggers><DataTrigger Binding="{Binding Mood}" Value="run"><Setter Property="Foreground" Value="#3CFFF8" /></DataTrigger></Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+            <TextBlock Text="{Binding SayText}" ToolTip="{Binding SayText}" Foreground="#E6EBE2" TextWrapping="Wrap" MaxHeight="38" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" AutomationProperties.LiveSetting="Polite" />
+          </StackPanel>
+        </DockPanel>
+      </Grid>
+    </Border>
+    <!-- 看板角色站在标题条和提示条上 -->
+    <Button Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="2" Click="NextCharacter" HorizontalAlignment="Left" VerticalAlignment="Bottom" Width="112" Height="134" Margin="18,0,0,-1" ToolTip="点一下换人" Cursor="Hand" Focusable="False"
+            WindowChrome.IsHitTestVisibleInChrome="True" AutomationProperties.Name="换看板角色">
+      <Button.Template>
+        <ControlTemplate TargetType="Button">
+          <Image Source="{Binding CharacterImage}" VerticalAlignment="Bottom" MaxHeight="132" RenderOptions.BitmapScalingMode="HighQuality" />
+        </ControlTemplate>
+      </Button.Template>
+    </Button>
+
+    <!-- 白纸 -->
+    <Grid Grid.Row="3" Background="{StaticResource Paper}" ClipToBounds="True">
+      <Image Source="{Binding [ring], Source={x:Static a:Art.Now}}" Width="420" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-30,-60,0" Opacity="0.5" />
+      <Rectangle IsHitTestVisible="False"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#14000000" Offset="0" /><GradientStop Color="#00000000" Offset="0.09" /><GradientStop Color="#00000000" Offset="0.91" /><GradientStop Color="#14000000" Offset="1" /></LinearGradientBrush></Rectangle.Fill></Rectangle>
+
+      <!-- 日常 -->
+      <Grid x:Name="dailyPage" Margin="18,12,18,12" Visibility="{Binding IsChecked, ElementName=dailyTab, Converter={StaticResource Show}}">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="1.36*" /><ColumnDefinition Width="18" /><ColumnDefinition /></Grid.ColumnDefinitions>
+        <DockPanel>
+          <HeaderedContentControl DockPanel.Dock="Top" Style="{StaticResource Sec}" Header="任务" Tag="MISSION SELECT"><Button Content="恢复默认" Click="ResetTasks" Style="{StaticResource Link}" /></HeaderedContentControl>
+          <ScrollViewer x:Name="cardScroll" VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,5,-10,0" Padding="0,0,2,0">
+            <ItemsControl ItemsSource="{Binding Tasks}" Focusable="False" MinHeight="{Binding ViewportHeight, ElementName=cardScroll}">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <StackPanel Margin="0,0,0,12">
-                    <CheckBox IsChecked="{Binding On}" Content="{Binding Label}" />
-                    <TextBlock Text="{Binding Hint}" Style="{StaticResource SoftText}" Margin="28,2,0,0" TextWrapping="Wrap" />
-                  </StackPanel>
+                  <CheckBox Style="{StaticResource Card}" IsChecked="{Binding On}" Margin="4,4,5,4" ToolTip="{Binding Tip}" ToolTipService.InitialShowDelay="600" AutomationProperties.Name="{Binding Name}" />
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <StackPanel Orientation="Horizontal">
-              <TextBlock Text="推主线：一轮最多推" VerticalAlignment="Center" />
-              <TextBox Text="{Binding StoryStages, UpdateSourceTrigger=LostFocus}" Width="48" Margin="8,0" TextAlignment="Center" MaxLength="3" KeyDown="Commit" AutomationProperties.Name="推主线一轮最多推几关" />
-              <TextBlock Text="关" VerticalAlignment="Center" />
-            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
+        <Grid Grid.Column="2">
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition /><RowDefinition Height="150" /></Grid.RowDefinitions>
+          <HeaderedContentControl Style="{StaticResource Sec}" Header="本轮" Tag="PROGRESS"><TextBlock Text="{Binding StepsNote}" ToolTip="{Binding StepsNote}" Foreground="#D5D8DC" FontSize="12" Margin="0,0,6,0" MaxWidth="260" TextTrimming="CharacterEllipsis" /></HeaderedContentControl>
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False" Margin="7,7,-10,0" Padding="0,0,2,0">
+            <ItemsControl x:Name="stepList" ItemsSource="{Binding Steps}" AlternationCount="2" Focusable="False">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border x:Name="row" Height="23" Padding="4,0,8,0" ToolTip="{Binding Detail}">
+                    <DockPanel>
+                      <a:CutBox Fill="{Binding Fill}" Cut="0,0,5,0" Width="50" Height="16" VerticalAlignment="Center" ToolTip="{Binding Label}">
+                        <a:ArtText Text="{Binding Tag}" Spacing="0.8" TextBlock.FontFamily="{StaticResource En}" TextBlock.FontSize="10" TextBlock.FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </a:CutBox>
+                      <TextBlock DockPanel.Dock="Right" Text="{Binding Took}" FontFamily="{StaticResource En}" FontSize="11" Foreground="#555555" VerticalAlignment="Center" Margin="8,0,0,0" />
+                      <TextBlock x:Name="name" Text="{Binding Name}" AutomationProperties.Name="{Binding Spoken}" FontSize="12.5" FontWeight="ExtraBold" VerticalAlignment="Center" Margin="9,0,0,0" />
+                      <TextBlock Text="{Binding Detail}" FontSize="11.5" Foreground="#505050" VerticalAlignment="Center" Margin="9,0,0,0" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                  </Border>
+                  <DataTemplate.Triggers>
+                    <Trigger Property="ItemsControl.AlternationIndex" Value="0"><Setter TargetName="row" Property="Background" Value="#57C7C8D2" /></Trigger>
+                    <DataTrigger Binding="{Binding Status}" Value="waiting"><Setter TargetName="name" Property="Foreground" Value="#666666" /></DataTrigger>
+                    <DataTrigger Binding="{Binding Status}" Value="running">
+                      <Setter TargetName="row" Property="Background"><Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#3300AEEF" Offset="0" /><GradientStop Color="#0D00AEEF" Offset="1" /></LinearGradientBrush></Setter.Value></Setter>
+                    </DataTrigger>
+                  </DataTemplate.Triggers>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          <ListBox x:Name="logList" Grid.Row="2" Style="{StaticResource Log}" ItemsSource="{Binding Logs}" FontSize="12" Margin="7,8,0,0" KeyDown="CopyLog" AutomationProperties.Name="最近的日志" />
+          <TextBlock Grid.Row="2" Text="开始以后，这里会实时显示在做什么。" Foreground="#9AA3B2" FontSize="12" Margin="20,18,12,0" IsHitTestVisible="False">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Visibility" Value="Collapsed" />
+                <Style.Triggers><DataTrigger Binding="{Binding Logs.Count}" Value="0"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+        </Grid>
+      </Grid>
+
+      <!-- 选项 -->
+      <ScrollViewer x:Name="optionPage" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="{Binding IsChecked, ElementName=optionTab, Converter={StaticResource Show}}">
+        <Grid Margin="18,12,18,12">
+          <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="20" /><ColumnDefinition /></Grid.ColumnDefinitions>
+          <StackPanel>
+            <HeaderedContentControl Style="{StaticResource Sec}" Header="任务选项" Tag="OPTION" Margin="0,0,0,3" />
+            <ItemsControl ItemsSource="{Binding Options}" Focusable="False">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <HeaderedContentControl Style="{StaticResource Row}" Tag="{Binding Icon}">
+                    <HeaderedContentControl.Header>
+                      <StackPanel><TextBlock Text="{Binding Label}" TextWrapping="Wrap" /><TextBlock Text="{Binding Hint}" Style="{StaticResource SoftText}" TextWrapping="Wrap" /></StackPanel>
+                    </HeaderedContentControl.Header>
+                    <CheckBox IsChecked="{Binding On}" AutomationProperties.Name="{Binding Label}" />
+                  </HeaderedContentControl>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <HeaderedContentControl Style="{StaticResource Row}" Tag="{Binding [story], Source={x:Static a:Art.Now}}">
+              <HeaderedContentControl.Header><TextBlock Text="推主线：一轮最多推几关" /></HeaderedContentControl.Header>
+              <StackPanel Orientation="Horizontal">
+                <RepeatButton Style="{StaticResource Arrow}" Tag="M7,0L1,6L7,12" Click="LessStages" AutomationProperties.Name="少一关" />
+                <TextBox Text="{Binding StoryStages, UpdateSourceTrigger=LostFocus}" Width="54" Margin="4,0" MaxLength="3" KeyDown="Commit" AutomationProperties.Name="推主线一轮最多推几关" />
+                <RepeatButton Style="{StaticResource Arrow}" Tag="M0,0L6,6L0,12" Click="MoreStages" AutomationProperties.Name="多一关" />
+              </StackPanel>
+            </HeaderedContentControl>
+            <HeaderedContentControl Style="{StaticResource Sec}" Header="看板角色" Tag="NAVIGATOR" Margin="0,12,0,0" Visibility="{Binding HasCharacters, Converter={StaticResource Show}}" />
+            <Border Background="{StaticResource Dots}" BorderBrush="{StaticResource Frame}" BorderThickness="2" CornerRadius="3" Margin="7,8,0,4" Visibility="{Binding HasCharacters, Converter={StaticResource Show}}">
+              <Border BorderBrush="#6B7594" BorderThickness="1" Padding="3,8,3,0">
+                <ItemsControl ItemsSource="{Binding Characters}" Focusable="False">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Button Click="PickCharacter" Height="Auto" Cursor="Hand" AutomationProperties.Name="{Binding Name}">
+                        <Button.Template>
+                          <ControlTemplate TargetType="Button">
+                            <Border x:Name="line" BorderThickness="0,0,0,3" BorderBrush="Transparent" Background="Transparent" Padding="0,0,0,2">
+                              <Image x:Name="image" Source="{Binding Image}" Height="64" Opacity="0.45" RenderOptions.BitmapScalingMode="HighQuality" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="image" Property="Opacity" Value="1" /></Trigger>
+                              <DataTrigger Binding="{Binding On}" Value="True"><Setter TargetName="image" Property="Opacity" Value="1" /><Setter TargetName="line" Property="BorderBrush" Value="#00C5FF" /></DataTrigger>
+                            </ControlTemplate.Triggers>
+                          </ControlTemplate>
+                        </Button.Template>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </Border>
+            </Border>
           </StackPanel>
-        </Border>
-        <TextBlock Text="{Binding About}" Style="{StaticResource SoftText}" Margin="2,16,0,0" TextWrapping="Wrap" />
+          <StackPanel Grid.Column="2">
+            <HeaderedContentControl Style="{StaticResource Sec}" Header="运行" Tag="OPERATION" Margin="0,0,0,3" />
+            <HeaderedContentControl Style="{StaticResource Row}">
+              <HeaderedContentControl.Header><StackPanel><TextBlock Text="启动游戏后自动最小化" /><TextBlock Text="不会切换你正在用的窗口，只处理由本程序启动的游戏" Style="{StaticResource SoftText}" TextWrapping="Wrap" /></StackPanel></HeaderedContentControl.Header>
+              <CheckBox IsChecked="{Binding Minimize}" AutomationProperties.Name="启动游戏后自动最小化" />
+            </HeaderedContentControl>
+            <HeaderedContentControl Style="{StaticResource Row}">
+              <HeaderedContentControl.Header><StackPanel><TextBlock Text="游戏中途退出时，重启并接着跑" /><TextBlock Text="最多重启 2 次，已经做完的任务不会重跑" Style="{StaticResource SoftText}" TextWrapping="Wrap" /></StackPanel></HeaderedContentControl.Header>
+              <CheckBox IsChecked="{Binding Restart}" AutomationProperties.Name="游戏中途退出时重启并接着跑" />
+            </HeaderedContentControl>
+            <HeaderedContentControl Style="{StaticResource Sec}" Header="环境" Tag="SETUP" Margin="0,12,0,3" />
+            <HeaderedContentControl Style="{StaticResource Row}">
+              <HeaderedContentControl.Header><StackPanel><TextBlock Text="游戏文件夹" /><TextBlock Text="{Binding DirText}" ToolTip="{Binding DirHint}" Style="{StaticResource SoftText}" TextTrimming="CharacterEllipsis" /></StackPanel></HeaderedContentControl.Header>
+              <StackPanel Orientation="Horizontal"><Button Content="自动查找" Click="DetectDir" /><Button Content="选择" Click="PickDir" Margin="8,0,0,0" /></StackPanel>
+            </HeaderedContentControl>
+            <HeaderedContentControl Style="{StaticResource Row}">
+              <HeaderedContentControl.Header><StackPanel><TextBlock Text="BepInEx" /><TextBlock Text="{Binding LoaderText}" Style="{StaticResource SoftText}" TextWrapping="Wrap" /></StackPanel></HeaderedContentControl.Header>
+            </HeaderedContentControl>
+            <HeaderedContentControl Style="{StaticResource Row}">
+              <HeaderedContentControl.Header><StackPanel><TextBlock Text="插件" /><TextBlock Text="{Binding PluginText}" Style="{StaticResource SoftText}" TextWrapping="Wrap" /></StackPanel></HeaderedContentControl.Header>
+              <StackPanel Orientation="Horizontal"><Button Content="卸载" Click="RemovePlugin" Visibility="{Binding PluginInstalled, Converter={StaticResource Show}}" /><Button Content="{Binding InstallButton}" Click="InstallPlugin" IsEnabled="{Binding CanInstall}" Margin="8,0,0,0" /></StackPanel>
+            </HeaderedContentControl>
+            <TextBlock Text="{Binding About}" Style="{StaticResource SoftText}" TextWrapping="Wrap" Margin="9,14,4,0" />
+          </StackPanel>
+        </Grid>
+      </ScrollViewer>
+
+      <!-- 日志 -->
+      <DockPanel x:Name="logPage" Margin="18,12,18,12" Visibility="{Binding IsChecked, ElementName=logTab, Converter={StaticResource Show}}">
+        <HeaderedContentControl DockPanel.Dock="Top" Style="{StaticResource Sec}" Header="日志" Tag="LOG">
+          <StackPanel Orientation="Horizontal">
+            <RadioButton Style="{StaticResource Filter}" Content="全部" Tag="all" Checked="PickLevel" IsChecked="True" /><RadioButton Style="{StaticResource Filter}" Content="提醒" Tag="warn" Checked="PickLevel" /><RadioButton Style="{StaticResource Filter}" Content="错误" Tag="error" Checked="PickLevel" />
+            <Button Content="打开日志文件夹" Click="OpenLogs" Style="{StaticResource Link}" Margin="8,0,0,0" />
+          </StackPanel>
+        </HeaderedContentControl>
+        <ListBox x:Name="fullLog" Style="{StaticResource Log}" ItemsSource="{Binding FilteredLogs}" Margin="7,9,0,0" KeyDown="CopyLog" AutomationProperties.Name="日志" />
+      </DockPanel>
+    </Grid>
+
+    <!-- 底栏 -->
+    <Grid Grid.Row="4" Panel.ZIndex="3">
+      <Grid.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#3B3F46" Offset="0" /><GradientStop Color="#25272B" Offset="0.14" /><GradientStop Color="#1B1C1F" Offset="1" /></LinearGradientBrush></Grid.Background>
+      <Rectangle Height="1" Fill="#6B7079" VerticalAlignment="Top" />
+      <Rectangle Height="8" VerticalAlignment="Top" Margin="0,-8,0,0" IsHitTestVisible="False"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#00000000" Offset="0" /><GradientStop Color="#33000000" Offset="1" /></LinearGradientBrush></Rectangle.Fill></Rectangle>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="14,0,0,0">
+        <RadioButton x:Name="dailyTab" Style="{StaticResource Nav}" Content="日常" ToolTip="TASKING" a:Look.Glyph="&#xE9D5;" Tag="{Binding [nav_daily], Source={x:Static a:Art.Now}}" ToolTipService.IsEnabled="False" Checked="ShowPage" IsChecked="True" />
+        <RadioButton x:Name="optionTab" Style="{StaticResource Nav}" Content="选项" ToolTip="OPTION" a:Look.Glyph="&#xE713;" Tag="{Binding [nav_option], Source={x:Static a:Art.Now}}" ToolTipService.IsEnabled="False" Checked="ShowPage" />
+        <RadioButton x:Name="logTab" Style="{StaticResource Nav}" Content="日志" ToolTip="LOG" a:Look.Glyph="&#xE8A5;" Tag="{Binding [nav_log], Source={x:Static a:Art.Now}}" ToolTipService.IsEnabled="False" Checked="ShowPage" />
       </StackPanel>
-    </ScrollViewer>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,20,0">
+        <Grid Margin="0,0,22,0" TextElement.Foreground="#E4E6EA">
+          <Grid.RowDefinitions><RowDefinition Height="31" /><RowDefinition Height="31" /></Grid.RowDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Background="Transparent" ToolTip="{Binding ScheduleHint}">
+            <TextBlock Text="每天" Foreground="#E4E6EA" FontSize="12.5" VerticalAlignment="Center" />
+            <TextBox Text="{Binding ScheduleTime, UpdateSourceTrigger=LostFocus}" Width="52" Height="21" Margin="9,0" Background="#99000000" BorderBrush="#767C86" Foreground="#8BE9FF" FontSize="13" MaxLength="5" KeyDown="Commit" AutomationProperties.Name="每日定时时间" />
+            <TextBlock Text="自动开始" Foreground="#E4E6EA" FontSize="12.5" VerticalAlignment="Center" />
+          </StackPanel>
+          <CheckBox Grid.Column="1" IsChecked="{Binding ScheduleOn}" Margin="12,0,0,0" VerticalAlignment="Center" ToolTip="{Binding ScheduleHint}" AutomationProperties.Name="每天自动开始" />
+          <TextBlock Grid.Row="1" Text="跑完关闭游戏" Foreground="#E4E6EA" FontSize="12.5" HorizontalAlignment="Right" VerticalAlignment="Center" />
+          <CheckBox Grid.Row="1" Grid.Column="1" IsChecked="{Binding ExitGame}" Margin="12,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="跑完关闭游戏" />
+        </Grid>
+        <Button Style="{StaticResource Blue}" Width="172" Height="54" Content="{Binding StartButton}" Click="Start" Visibility="{Binding CanStart, Converter={StaticResource Show}}" />
+        <Button Style="{StaticResource Gray}" Width="172" Height="54" Content="{Binding StopButton}" Click="Stop" IsEnabled="{Binding CanStop}" Visibility="{Binding IsRunning, Converter={StaticResource Show}}" />
+      </StackPanel>
+    </Grid>
+    <Border Grid.RowSpan="5" BorderBrush="#151415" BorderThickness="1" IsHitTestVisible="False" Panel.ZIndex="9" />
   </Grid>
 </Window>

@@ -19,7 +19,9 @@ namespace AliceGearAssistant.Launcher
   AliceGearAssistant.exe --check [--game 游戏目录]
       只检查游戏目录、BepInEx 和插件，不启动游戏。
   AliceGearAssistant.exe --install [--game 游戏目录]
-      安装或更新游戏目录里的插件（只写本项目自己的文件）。
+      安装、更新或修复插件和它要的 BepInEx。都在本程序里，不用另外下载。
+  AliceGearAssistant.exe --uninstall [--game 游戏目录]
+      卸掉插件。BepInEx 是本程序装的、又没有别的插件在用时一起卸。
 退出码：
   0 全部完成   1 有失败或没跑完   2 有要人处理的   3 维护中
   4 没能开始   5 游戏里已经有一轮在跑   64 参数不对
@@ -41,7 +43,8 @@ namespace AliceGearAssistant.Launcher
             Console.SetError(new StreamWriter(Console.OpenStandardError(), piped ? utf8 : Console.OutputEncoding) { AutoFlush = true });
 
             string command = null, tasks = null;
-            var exit = false;
+            bool exit = false, share = false;
+            string note = null;
             var settings = LoadSettings();
             for (var i = 0; i < args.Length; i++)
             {
@@ -49,11 +52,20 @@ namespace AliceGearAssistant.Launcher
                 switch (args[i])
                 {
                     case "--run": command = "run"; if (hasValue) tasks = args[++i]; break;
-                    case "--check": case "--install": case "--help": command = args[i].Substring(2); break;
+                    case "--check": case "--install": case "--uninstall": case "--help": command = args[i].Substring(2); break;
                     case "--exit": exit = true; break;
+                    case "--share": share = true; break;      // 测试用：普通权限下也放开几处写入权限，见 Installer.Share
+                    case "--note" when hasValue: note = args[++i]; break;      // 提权重开时，把失败原因写到这个文件
                     case "--game" when hasValue: settings.GameDir = args[++i]; break;
                     default: Console.Error.WriteLine("不认识的参数：" + args[i] + "\n" + Help); return RunReport.BadArguments;
                 }
+            }
+
+            int Refuse(string why)
+            {
+                Console.Error.WriteLine(why);
+                if (note != null) File.WriteAllText(note, why);
+                return RunReport.NotStarted;
             }
 
             void Print(object result)
@@ -71,9 +83,12 @@ namespace AliceGearAssistant.Launcher
                     return report.ExitCode;
                 case "check": return Check(settings, Print);
                 case "install":
-                    try { (settings.Folder() ?? throw new UserError("找不到游戏目录，请用 --game 指定")).InstallPlugin(); }
-                    catch (UserError e) { Console.Error.WriteLine(e.Message); return RunReport.NotStarted; }
+                    try { (settings.Folder() ?? throw new UserError("找不到游戏目录，请用 --game 指定")).Install(share); }
+                    catch (UserError e) { return Refuse(e.Message); }
                     return Check(settings, Print);
+                case "uninstall":
+                    try { Console.Error.WriteLine((settings.Folder() ?? throw new UserError("找不到游戏目录，请用 --game 指定")).Remove()); return RunReport.Ok; }
+                    catch (UserError e) { return Refuse(e.Message); }
                 case "help": Console.WriteLine(Help); return 0;
                 default: Console.Error.WriteLine(Help); return RunReport.BadArguments;
             }
@@ -104,14 +119,14 @@ namespace AliceGearAssistant.Launcher
         static int Check(Settings settings, Action<object> print)
         {
             var folder = settings.Folder();
-            var loader = folder?.LoaderProblem();
+            var loader = folder == null ? null : folder.Conflict() ?? (folder.Loader() == LoaderState.Good ? null : "BepInEx 没有装好，用 --install 补上");
             var plugin = folder?.Plugin();
             var ok = folder != null && loader == null && plugin == PluginState.Ready;
             print(new Dictionary<string, object>
             {
                 ["ok"] = ok, ["gameDir"] = folder?.Root, ["gameRunning"] = folder != null && GameProcess.Find(folder.Root) != 0,
                 ["loaderProblem"] = folder == null ? "找不到游戏目录" : loader,
-                ["plugin"] = plugin?.ToString().ToLowerInvariant(), ["pluginVersion"] = folder?.InstalledVersion, ["bundledVersion"] = GameFolder.VersionOf(GameFolder.Bundled),
+                ["plugin"] = plugin?.ToString().ToLowerInvariant(), ["pluginVersion"] = folder?.InstalledVersion, ["bundledVersion"] = GameFolder.BundledVersion,
             });
             return ok ? RunReport.Ok : RunReport.NotStarted;
         }

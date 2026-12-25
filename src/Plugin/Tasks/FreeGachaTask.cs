@@ -52,7 +52,7 @@ namespace AliceGearAssistant
 
         public override string Id => "free_gacha";
         public override string Name => "免费招募";
-        public override string Desc => "抽当天免费的招募，只点免费按钮，不用票也不花货币。";
+        public override string Desc => "只点免费的，不用票和货币";
         public override int Order => 50;
         public override float TimeoutSeconds => 900;
         public override ApiGroup[] Needs => new[] { api, ScrollList.Api };

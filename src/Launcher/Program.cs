@@ -1,4 +1,6 @@
 using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 
@@ -6,16 +8,36 @@ namespace AliceGearAssistant.Launcher
 {
     static class Program
     {
+        /// <summary>游戏在受保护的文件夹里时，以管理员身份重开自己去装或卸，等它做完。做成返回 null，否则返回原因。</summary>
+        static string Elevate(string action, string dir)
+        {
+            // 提权后的进程没有地方说话，让它把失败原因写到文件里
+            var note = Path.GetTempFileName();
+            try
+            {
+                using (var p = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, $"--{action} --game \"{dir}\" --note \"{note}\"") { Verb = "runas", UseShellExecute = true }))
+                {
+                    p.WaitForExit();
+                    if (p.ExitCode == 0) return null;
+                }
+                var why = File.ReadAllText(note).Trim();
+                return why.Length > 0 ? why : "没有做成，原因不明。可以关掉杀毒软件的实时防护再试一次";
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode == 1223) { return "游戏装在受保护的文件夹里，要在弹出的窗口点“是”才能继续"; }
+            finally { File.Delete(note); }
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
             if (args.Length > 0) return CommandLine.Run(args);
 
-            // 同一个目录只开一个窗口；再次打开时把已有的叫出来
-            var id = "AliceGearAssistant." + AppDomain.CurrentDomain.BaseDirectory.ToLowerInvariant().Replace('\\', '/');
+            // 用同一份设置的只开一个窗口，再次打开时把已有的叫出来：两个一起开，定时会撞车
+            var id = "AliceGearAssistant." + Path.GetFullPath(Settings.LocalDir).ToLowerInvariant().Replace('\\', '/');
             using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, id, out var first))
             {
                 if (!first) { show.Set(); return 0; }
+                GameFolder.Elevate = Elevate;
                 var app = new App();
                 app.InitializeComponent();
                 var window = new MainWindow(new MainModel());

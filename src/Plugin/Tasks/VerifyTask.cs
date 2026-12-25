@@ -9,7 +9,7 @@ namespace AliceGearAssistant
     {
         public override string Id => "verify";
         public override string Name => "核对每日任务";
-        public override string Desc => "从任务窗读每日任务，逐条列出完成情况和没完成的原因。只看不做。";
+        public override string Desc => "列出还差哪些要你自己做";
         public override int Order => 90;
         public override ApiGroup[] Needs => new[] { MissionWindow.Api, DailyMission.Api };
 

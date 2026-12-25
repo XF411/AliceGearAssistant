@@ -29,7 +29,7 @@ namespace AliceGearAssistant
 
         public override string Id => "gear_shop_free";
         public override string Name => "ギアオク 免费品";
-        public override string Desc => "领取ギアオク里价格为 0 的商品，不是每天都有。";
+        public override string Desc => "价格为 0 的商品，有就领";
         public override int Order => 60;
         public override ApiGroup[] Needs => new[] { api, ScrollList.Api };
 

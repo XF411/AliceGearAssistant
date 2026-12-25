@@ -75,7 +75,7 @@ namespace AliceGearAssistant
 
         public override string Id => "auto_battle";
         public override string Name => "用掉每日戦術計画書";
-        public override string Desc => "用指揮官モード打主线关卡，只用每日票。有指定武器的每日任务时换到带着那种武器的编队。";
+        public override string Desc => "指揮官モード，只用每日票";
         public override int Order => 80;
         /// <summary>5 场，每场最久 3 分钟才能跳过，再加载入和结算。</summary>
         public override float TimeoutSeconds => 3600;

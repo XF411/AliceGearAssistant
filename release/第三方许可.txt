@@ -1,0 +1,15 @@
+程序里带了这些第三方组件。除最后一项外都是原样分发，没有修改：
+
+BepInEx 5.4.23.6       MIT        https://github.com/BepInEx/BepInEx/tree/v5.4.23.6
+BepInEx.Harmony        MIT        https://github.com/BepInEx/BepInEx.Harmony        含 HarmonyXInterop.dll、0Harmony20.dll
+HarmonyX               MIT        https://github.com/BepInEx/HarmonyX
+Harmony                MIT        https://github.com/pardeike/Harmony               HarmonyX 的上游
+MonoMod                MIT        https://github.com/MonoMod/MonoMod
+Mono.Cecil 0.10.4      MIT        https://github.com/jbevain/cecil/tree/0.10.4
+Microsoft.Cci.Pdb      Ms-PL      https://github.com/jbevain/cecil/tree/0.10.4      编在 Mono.Cecil.Pdb.dll 里
+UnityDoorstop 4.6.0    LGPL-2.1   https://github.com/NeighTools/UnityDoorstop/tree/v4.6.0
+                                  就是 winhttp.dll。完整源码在“第三方许可”文件夹里，可以自行编译替换
+资源圆体 1.910         OFL 1.1    https://github.com/CyanoHao/Resource-Han-Rounded
+                                  界面字体 AGA Launcher Rounded 是裁剪过的修改版，同样按 OFL 1.1 分发
+
+各自的许可证原文附在后面。

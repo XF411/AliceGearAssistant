@@ -10,7 +10,7 @@ namespace AliceGearAssistant
     {
         public override string Id => "enter";
         public override string Name => "进主页";
-        public override string Desc => "从标题进到主页，关掉登录奖励和公告。遇到条款、维护、强制更新会停下等你处理。";
+        public override string Desc => "从启动走到主页，关掉弹窗。有条款、维护、强制更新会停下等你";
         public override int Order => 10;
         public override bool StartsAtHome => false;
         public override bool StopsRoundOnFailure => true;

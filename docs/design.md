@@ -64,14 +64,17 @@
 `src/Launcher`，一个窗口，加一套命令行，两者用同一份流程（`Core/DailyRun.cs`）：
 检查目录、BepInEx、插件 → 从 DMM 启动游戏并最小化 → 等 `session.json` → `POST /run` → 每秒看状态 → 需要时重启接着跑 → 可选 `POST /quit`。
 
-- 只写游戏目录里自己的 `BepInEx/plugins/AliceGearAssistant/`。没有 BepInEx 就提示去官方发布页下载，不代为下载。插件和程序带的不一样时，下次启动游戏前自动更新。
+- 点“安装”装插件和 BepInEx；插件和程序带的不一样时，下次启动游戏前自动更新。
 - 任务顺序在 `Core/Plan.cs`：按下一节的顺序只留勾选的，插件新增而这里不认识的排在收尾（`mission_claim`、`inbox`、`verify`）之前。
 - 重启接着跑：游戏进程没了，或结果里有 `restart`。最多 2 次。已有结果的任务不重跑，中断的那一项重做，所以任务开头都要先读数据，不能假设从零开始。
 - 看门：类名 `#32770` 的系统消息框立刻提示；5 分钟没有进展给警告；10 分钟没有响应就结束这一轮并写明原因。不强行结束游戏进程。
 - 每个要跑的任务在报告里都有一条，没轮到的写 `skipped` 和原因。
-- 设置、日志、每轮报告在程序旁边的 `local/`（`settings.json`、`logs/`、`runs/`）。
+- 设置、日志、每轮报告在 `%LOCALAPPDATA%\AliceGearAssistant`（`settings.json`、`logs/`、`runs/`）；程序旁边有 `local/` 文件夹时改放那里。
+- 插件和 BepInEx 官方压缩包嵌在 exe 里，`Core/Installer.cs` 负责装、修、卸：先写临时文件再一起换上，出错还原；装过什么记在插件目录的 `installed.json`，卸载只删记下的。游戏目录写不进时以管理员身份重开自己，并给 BepInEx 要写的几处放开普通用户权限，因为 DMM 用普通权限开游戏。提权进程做不成时，把原因写进 `--note` 指定的临时文件带回来。
+- 和汉化（AliceGearZhCN）共用 BepInEx：谁装的记在谁的 `installed.json`。先卸载的一方如果发现对方还在，就把清单并进对方的记录，由最后卸载的一方删干净。
+- 界面图片由 `Art/GameImages.cs` 从本机游戏的资源包里直接读：只认 Unity 2022.3 的格式，按名字取图，读不到返回 null。不写缓存，官方图片不进仓库和发布包，文档里也不放带官方图的截图。
 
-命令行：`--run [任务id,…] [--exit] [--game 目录]`、`--check`、`--install`、`--help`。JSON 写到标准输出（被别的程序读取时非 ASCII 字符写成 `\u`），过程写到标准错误。
+命令行：`--run [任务id,…] [--exit] [--game 目录]`、`--check`、`--install`、`--uninstall`、`--help`。JSON 写到标准输出（被别的程序读取时非 ASCII 字符写成 `\u`），过程写到标准错误。
 
 | 退出码 | 意思 |
 |---|---|

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
+using System.Security.Principal;
 
 namespace AliceGearAssistant.Launcher
 {
@@ -15,10 +15,10 @@ namespace AliceGearAssistant.Launcher
         public UserError(string message) : base(message) { }
     }
 
-    /// <summary>游戏目录：找到它，检查 BepInEx，装本项目自己的插件文件。别的文件一律不碰。</summary>
+    /// <summary>游戏目录：找到它，看插件和 BepInEx 装没装好。</summary>
     public sealed class GameFolder
     {
-        public const string ProductId = "alicegearaegisexe", LoaderUrl = "https://github.com/BepInEx/BepInEx/releases";
+        public const string ProductId = "alicegearaegisexe";
         const string PluginFile = "AliceGearAssistant.dll";
 
         public readonly string Root;
@@ -30,8 +30,23 @@ namespace AliceGearAssistant.Launcher
         public string LoaderLog => Path.Combine(Root, "BepInEx", "LogOutput.log");
         string Installed => Path.Combine(PluginDir, PluginFile);
 
+        /// <summary>测试时换成别的插件文件；平时是 null，用嵌在程序里的。</summary>
+        public static string Bundled { get; set; }
+        static byte[] embedded;
+
         /// <summary>随程序带的插件。</summary>
-        public static string Bundled { get; set; } = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "plugin", PluginFile);
+        public static byte[] BundledPlugin
+        {
+            get
+            {
+                if (Bundled != null) return File.ReadAllBytes(Bundled);
+                if (embedded != null) return embedded;
+                using (var from = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("plugin.dll"))
+                using (var to = new MemoryStream()) { from.CopyTo(to); return embedded = to.ToArray(); }
+            }
+        }
+        /// <summary>插件和本程序一起编译，版本相同。</summary>
+        public static string BundledVersion => Bundled != null ? VersionOf(Bundled) : Installer.Version;
 
         public static bool IsGame(string dir) =>
             !string.IsNullOrWhiteSpace(dir) && File.Exists(Path.Combine(dir, "alice_main.exe")) && Directory.Exists(Path.Combine(dir, "alice_main_Data"));
@@ -49,65 +64,51 @@ namespace AliceGearAssistant.Launcher
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is FormatException) { return null; }
         }
 
-        /// <summary>BepInEx 有什么问题；没问题返回 null。</summary>
-        public string LoaderProblem()
-        {
-            var core = Path.Combine(Root, "BepInEx", "core");
-            var proxy = Path.Combine(Root, "winhttp.dll");
-            var config = Path.Combine(Root, "doorstop_config.ini");
-            if (File.Exists(Path.Combine(core, "BepInEx.Core.dll"))) return "装的是 BepInEx 6，本程序需要 BepInEx 5（文件名带 win_x64_5.4）";
-            if (!File.Exists(Path.Combine(core, "BepInEx.dll")) || !File.Exists(proxy) || !File.Exists(config))
-                return "游戏目录里没有 BepInEx 5。请下载文件名带 win_x64_5.4 的压缩包，解压到游戏目录";
-            if (!Is64Bit(proxy)) return "装的是 32 位的 BepInEx，游戏是 64 位的，请换成文件名带 win_x64_5.4 的";
-            if (Regex.IsMatch(File.ReadAllText(config), @"^\s*enabled\s*=\s*false", RegexOptions.Multiline | RegexOptions.IgnoreCase))
-                return "BepInEx 被关掉了：doorstop_config.ini 里的 enabled 要改成 true";
-            return null;
-        }
+        /// <summary>装不了的原因，比如有别的 mod 工具占着；缺什么、坏什么不算，安装时会补上。</summary>
+        public string Conflict() { new Installer(Root).Loader(out var problem); return problem; }
 
-        static bool Is64Bit(string dll)
-        {
-            using (var r = new BinaryReader(File.Open(dll, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)))
-            {
-                if (r.BaseStream.Length < 0x40) return false;
-                r.BaseStream.Position = 0x3C;
-                var header = r.ReadInt32();
-                if (header < 0 || header + 6 > r.BaseStream.Length) return false;
-                r.BaseStream.Position = header + 4;
-                return r.ReadUInt16() == 0x8664;
-            }
-        }
+        public LoaderState Loader() => new Installer(Root).Loader(out _);
 
         public PluginState Plugin()
         {
             if (!File.Exists(Installed)) return PluginState.Missing;
-            return !File.Exists(Bundled) || File.ReadAllBytes(Installed).SequenceEqual(File.ReadAllBytes(Bundled)) ? PluginState.Ready : PluginState.Outdated;
+            return File.ReadAllBytes(Installed).SequenceEqual(BundledPlugin) ? PluginState.Ready : PluginState.Outdated;
         }
+
+        /// <summary>插件和 BepInEx 都在，能直接开游戏。</summary>
+        public bool Ready => Loader() == LoaderState.Good && Plugin() == PluginState.Ready;
 
         public static string VersionOf(string file) => File.Exists(file) ? FileVersionInfo.GetVersionInfo(file).ProductVersion?.Split('+')[0] : null;
         public string InstalledVersion => VersionOf(Installed);
 
-        /// <summary>安装或更新插件，只写自己的那一个文件。</summary>
-        public void InstallPlugin()
+        /// <summary>没有写入权限时怎么办：以管理员身份重开本程序去做，做成返回 null，没做成返回原因。由窗口设置，命令行和测试里是 null。</summary>
+        public static Func<string, string, string> Elevate { get; set; }
+
+        static bool IsAdmin
         {
-            var problem = LoaderProblem();
-            if (problem != null) throw new UserError(problem);
-            if (!File.Exists(Bundled)) throw new UserError("程序目录里缺 plugin\\" + PluginFile + "，请重新下载完整的压缩包");
-            Change("安装插件", () =>
-            {
-                Directory.CreateDirectory(PluginDir);
-                File.Copy(Bundled, Installed, true);
-            });
+            get { using (var me = WindowsIdentity.GetCurrent()) return new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator); }
         }
 
-        /// <summary>移除插件，只删自己的目录。</summary>
-        public void RemovePlugin() => Change("移除插件", () => { if (Directory.Exists(PluginDir)) Directory.Delete(PluginDir, true); });
+        /// <summary>安装、更新或修复插件和 BepInEx。以管理员身份装的，普通权限的游戏可能写不进去，要放开几处。</summary>
+        public void Install(bool share = false) => WithRights("install", () => new Installer(Root).Install(share || IsAdmin));
 
-        void Change(string what, Action act)
+        /// <summary>卸掉插件；BepInEx 是本程序装的、又没有别的插件在用时一起卸。返回说明。</summary>
+        public string Remove()
         {
-            if (GameProcess.Find(Root) != 0) throw new UserError("游戏正在运行，先关掉游戏再" + what);
+            var said = "插件已卸载";
+            WithRights("uninstall", () => said = new Installer(Root).Uninstall());
+            return said;
+        }
+
+        void WithRights(string action, Action act)
+        {
             try { act(); }
-            catch (UnauthorizedAccessException) { throw new UserError(what + "失败：没有写入权限。请右键本程序，用管理员身份运行一次"); }
-            catch (IOException e) { throw new UserError(what + "失败：" + e.Message); }
+            catch (NeedAdmin)
+            {
+                if (Elevate == null) throw new UserError("没有写入权限，写不进 " + Root + "。请用管理员身份运行，或者看看是不是被杀毒软件拦住了");
+                var why = Elevate(action, Root);
+                if (why != null) throw new UserError(why);
+            }
         }
     }
 

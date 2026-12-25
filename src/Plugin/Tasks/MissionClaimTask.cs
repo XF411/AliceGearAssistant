@@ -104,7 +104,7 @@ namespace AliceGearAssistant
     {
         public override string Id => "mission_claim";
         public override string Name => "领任务奖励";
-        public override string Desc => "领取每日、通常、社交任务里已达成的奖励。会超过持有上限的不领。";
+        public override string Desc => "已达成的每日、通常、社交任务";
         public override int Order => 30;
         public override ApiGroup[] Needs => new[] { MissionWindow.Api, ScrollList.Api };
         /// <summary>第一次领，通常任务可能要一档一档领很多次。</summary>

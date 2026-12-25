@@ -122,15 +122,21 @@ namespace AliceGearAssistant.Launcher
         {
             Phase = "检查";
             var folder = link.Folder() ?? throw new UserError("找不到游戏目录，请在设置里选择");
-            var problem = folder.LoaderProblem();
+            var problem = folder.Conflict();
             if (problem != null) throw new UserError(problem);
-            if (folder.Plugin() == PluginState.Missing) throw new UserError("插件还没有安装");
+            if (folder.Plugin() == PluginState.Missing) throw new UserError("插件还没有安装，请先点“安装”");
 
             var s = await Next();
             var launched = s.State == LinkState.NoGame;
             if (launched)
             {
-                if (folder.Plugin() == PluginState.Outdated) { folder.InstallPlugin(); log.Info("插件已更新到 " + folder.InstalledVersion); }
+                if (!folder.Ready)
+                {
+                    // 可能要等管理员确认，不能占着界面线程
+                    Phase = "更新插件";
+                    await Task.Run(() => folder.Install());
+                    log.Info("插件已更新到 " + folder.InstalledVersion);
+                }
                 Phase = "等 DMM 启动游戏";
                 log.Info("启动游戏");
                 GameProcess.Launch();

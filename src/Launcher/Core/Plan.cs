@@ -11,19 +11,19 @@ namespace AliceGearAssistant.Launcher
         static readonly string[] head = { "enter", "inbox", "mission_claim", "beginner_claim", "free_gacha", "gear_shop_free", "analyze", "auto_battle", "analyze" };
         static readonly string[] tail = { "mission_claim", "inbox", "verify" };
 
-        /// <summary>还没连过插件时先显示这些，连上后以插件给的为准。</summary>
+        /// <summary>还没连过插件时先显示这些，要和插件里写的一致；连上后以插件给的为准。</summary>
         public static readonly List<TaskInfo> Fallback = new List<TaskInfo>
         {
-            new TaskInfo { Id = "enter", Name = "进主页" },
-            new TaskInfo { Id = "inbox", Name = "受取箱" },
-            new TaskInfo { Id = "mission_claim", Name = "领任务奖励" },
-            new TaskInfo { Id = "beginner_claim", Name = "领新手任务" },
-            new TaskInfo { Id = "free_gacha", Name = "免费招募" },
-            new TaskInfo { Id = "gear_shop_free", Name = "ギアオク 免费品" },
-            new TaskInfo { Id = "analyze", Name = "解析贝壳" },
-            new TaskInfo { Id = "auto_battle", Name = "用掉每日戦術計画書" },
-            new TaskInfo { Id = "verify", Name = "核对每日任务" },
-            new TaskInfo { Id = "story", Name = "推主线", DefaultOn = false },
+            new TaskInfo { Id = "enter", Name = "进主页", Desc = "从启动走到主页，关掉弹窗。有条款、维护、强制更新会停下等你" },
+            new TaskInfo { Id = "inbox", Name = "受取箱", Desc = "全领，超过上限的留在箱子里" },
+            new TaskInfo { Id = "mission_claim", Name = "领任务奖励", Desc = "已达成的每日、通常、社交任务" },
+            new TaskInfo { Id = "beginner_claim", Name = "领新手任务", Desc = "已达成的新手任务" },
+            new TaskInfo { Id = "free_gacha", Name = "免费招募", Desc = "只点免费的，不用票和货币" },
+            new TaskInfo { Id = "gear_shop_free", Name = "ギアオク 免费品", Desc = "价格为 0 的商品，有就领" },
+            new TaskInfo { Id = "analyze", Name = "解析贝壳", Desc = "放满空槽，不用电池和货币" },
+            new TaskInfo { Id = "auto_battle", Name = "用掉每日戦術計画書", Desc = "指揮官モード，只用每日票" },
+            new TaskInfo { Id = "verify", Name = "核对每日任务", Desc = "列出还差哪些要你自己做" },
+            new TaskInfo { Id = "story", Name = "推主线", Desc = "解锁功能用，打不过只重来一次", DefaultOn = false },
         };
 
         /// <summary>按固定顺序排好勾选的任务。插件新增的、这里不认识的，放在收尾之前。</summary>

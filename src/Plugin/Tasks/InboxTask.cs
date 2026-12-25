@@ -15,7 +15,7 @@ namespace AliceGearAssistant
 
         public override string Id => "inbox";
         public override string Name => "受取箱";
-        public override string Desc => "领取受取箱里的全部物品。超过持有上限的会留在箱子里。";
+        public override string Desc => "全领，超过上限的留在箱子里";
         public override int Order => 20;
         public override ApiGroup[] Needs => new[] { api };
 

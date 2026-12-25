@@ -70,10 +70,14 @@ namespace AliceGearAssistant.Launcher
                     if (e.Message != trouble) journal.Warn("查看游戏状态时出错：" + e.Message);
                     trouble = e.Message;
                 }
-                Updated?.Invoke();
-                var done = next;
-                next = NewNext();
-                done.SetResult(Now);
+                // 界面更新出错也要接着看，否则正在等结果的流程会永远停住
+                try { Updated?.Invoke(); }
+                finally
+                {
+                    var done = next;
+                    next = NewNext();
+                    done.SetResult(Now);
+                }
                 await Task.Delay(IntervalMs);
             }
         }

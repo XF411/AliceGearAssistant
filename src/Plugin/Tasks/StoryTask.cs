@@ -76,7 +76,7 @@ namespace AliceGearAssistant
 
         public override string Id => "story";
         public override string Name => "推主线";
-        public override string Desc => "给新号解锁功能用：过剧情、带支援者打主线，跟着新手引导走。打不过只重来一次。";
+        public override string Desc => "解锁功能用，打不过只重来一次";
         public override int Order => 200;
         public override bool DefaultOn => false;
         /// <summary>主页有新功能引导时也要能开始，所以自己走到主页。</summary>

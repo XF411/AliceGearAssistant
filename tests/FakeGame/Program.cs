@@ -39,7 +39,7 @@ namespace AliceGearAssistant.FakeGame
             var api = new Api(runner)
             {
                 Where = () => ("HomeTop", "game", true),
-                SelfCheck = () => new List<object> { Api.Map("name", "主页", "ok", true, "detail", "") },
+                SelfCheck = () => new List<object> { Api.Map("name", "主页", "ok", true, "detail", ""), Api.Map("name", "招募页", "ok", scenario != "selfcheck", "detail", "找不到按钮") },
                 Quit = () => quit = scenario != "quitstuck",
             };
             var server = new HttpServer(r => main.Run(() => api.Handle(r)));
@@ -102,7 +102,7 @@ namespace AliceGearAssistant.FakeGame
                 new FakeTask(50, "analyze", "解析", "收取完成的解析，再放上新的。", Outcome.Done, "收取 3 个，新放 3 个"),
                 new FakeTask(60, "auto_battle", "用掉每日戦術計画書", "用指揮官モード打掉每日票。", Outcome.Locked, "第 3 章通关后开放"),
                 new FakeTask(70, "extra", "新加的任务", "启动器还不认识的任务。", Outcome.Done, "好了"),
-                new FakeTask(90, "verify", "核对每日任务", "逐条列出没完成的和原因。", Outcome.Done, "8 项里完成 8 项"),
+                new FakeTask(90, "verify", "核对每日任务", "逐条列出没完成的和原因。", Outcome.Done, "每日任务 7 条，领了 3 条。要你自己做：多人任务 5 次，还差 5"),
                 new FakeTask(200, "story", "推主线", "给新号解锁功能，很慢。", Outcome.Done, "推了 1 章", false),
             };
 

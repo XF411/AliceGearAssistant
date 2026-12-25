@@ -15,20 +15,21 @@
 
 - 这是非官方项目，与 COLOPL、Pyramid 无关。它往游戏进程里加载插件，**可能违反游戏条款，有封号的风险，后果自负**。
 - 做了多层付费保护（见下），但不能保证万无一失。介意的话不要在有大量付费货币的账号上用。
-- 每日的免费招募、免费商品、解析、每日票会自动用掉。金币、贝壳到了持有上限时，指揮官モード默认照打，超出的会丢掉，可以在设置里关。
+- 每日的免费招募、免费商品、解析、每日票会自动用掉。金币、贝壳到了持有上限时，指揮官モード默认照打，超出的会丢掉，可以在“选项”里关。
 
 ## 安装
 
-需要 64 位 Windows 10 或 11，以及已经装好游戏的 DMM GAME PLAYER。
+需要 64 位 Windows 10 或 11，以及已经从 DMM GAME PLAYER 装好的原版游戏。
 
-1. 从 [BepInEx 官方发布页](https://github.com/BepInEx/BepInEx/releases) 下载 BepInEx 5（文件名带 `win_x64_5.4`），解压到游戏目录，也就是有 `alice_main.exe` 的那个文件夹。已经为汉化装过的话，用现成的就行。
-2. 把本程序的压缩包解压到任意一个能写入的文件夹。设置和日志存在旁边的 `local/`。
-3. 关掉游戏，打开 `AliceGearAssistant.exe`。游戏目录会自动找到，按提示点“安装插件”。
-4. 新号要先手动做完主教程，日常功能才会开放。
+1. 解压，双击 `AliceGearAssistant.exe`。就一个文件，放在哪里都行。
+2. 关掉游戏，点“安装”。游戏目录会自动找到，插件和它要的 BepInEx 都在程序里，不用另外下载。
+3. 新号要先手动做完主教程，日常功能才会开放。
 
-插件只放在游戏目录的 `BepInEx/plugins/AliceGearAssistant/`，不改游戏原有的文件。以后更新本程序，插件会在下次启动游戏前自动更新。
+程序没有签名，Windows 可能弹出蓝色提示：点“更多信息”→“仍要运行”。
 
-卸载：在设置页点“移除”，再删掉本程序的文件夹。
+- 插件只放在游戏目录的 `BepInEx/plugins/AliceGearAssistant/`，不改游戏原有的文件。已经装过 BepInEx 5（比如为汉化装的）、而且能用的，不会动它；缺文件或被关掉的会补齐并打开，卸载时改回原样。
+- 更新：用新的 exe 换掉旧的，插件会在下次启动游戏前自动更新。
+- 卸载：在“选项”页点“卸载”，再删掉 exe。BepInEx 如果是本程序装的、又没有别的插件在用，会一起删掉；和汉化一起装的，由最后卸载的那个删。
 
 ## 使用
 
@@ -37,9 +38,9 @@
 启动游戏的那一小会儿，游戏窗口会先出现在前面，随后自动最小化。请把游戏设成窗口模式：全屏时关掉公告，游戏会自己跳到前面。
 
 - **停止**：当前动作做完就停，最多等 20 秒。
-- **每日定时**：在设置里打开。程序要开着，可以最小化。登录奖励和商店在日本时间 15:00 刷新，每日任务在日本时间 0:00 到期，每天固定时间跑一次就都不会漏。
+- **每日定时**：在底栏打开。程序要开着，可以最小化。登录奖励和商店在日本时间 15:00 刷新，每日任务在日本时间 0:00 到期，每天固定时间跑一次就都不会漏。
 - **断线、闪退**：自动重启游戏接着跑，最多两次，可以关掉。
-- **要你处理的**（同意条款、必须更新、账号异常、系统消息框）：停下来用黄条提示，不会替你点。
+- **要你处理的**（同意条款、必须更新、账号异常、系统消息框）：停下来用橙色提示条说明，不会替你点。
 
 ### 任务
 
@@ -74,6 +75,7 @@
 AliceGearAssistant.exe --run [任务id,任务id…] [--exit] [--game 游戏目录]
 AliceGearAssistant.exe --check
 AliceGearAssistant.exe --install
+AliceGearAssistant.exe --uninstall
 AliceGearAssistant.exe --help
 ```
 
@@ -81,8 +83,9 @@ AliceGearAssistant.exe --help
 
 ### 出了问题
 
-- 日志在程序旁边的 `local/logs/`，每轮结果在 `local/runs/`。插件自己的日志在游戏目录的 `BepInEx/LogOutput.log`，开头的“自检”几行写着哪些任务能用。
-- 提示插件没有加载：确认装的是 64 位的 BepInEx 5，不是 6。
+- 日志在 `%LOCALAPPDATA%\AliceGearAssistant\logs`（“日志”页能直接打开），每轮结果在旁边的 `runs`。想让设置和日志跟着程序走，就在 exe 旁边建一个 `local` 文件夹。插件自己的日志在游戏目录的 `BepInEx/LogOutput.log`，开头的“自检”几行写着哪些任务能用。
+- 提示“插件缺了文件”，或者装过又让你安装：文件被杀毒软件删了。把游戏目录加进信任区，再点提示条上的“修复”或“安装”。
+- 提示“插件没有加载”：先关掉游戏再点“开始”；还不行就到“选项”页点“重新安装”，并看 `BepInEx/LogOutput.log`。
 - 主页有新功能引导没走完时，日常会停下来提示。手动走完，或者单独跑一次“推主线”。
 
 插件和窗口程序之间只在本机通信（`127.0.0.1`，随机端口，每次启动换令牌）。程序不联网，不收集也不上传任何数据。
@@ -95,10 +98,16 @@ AliceGearAssistant.exe --help
 dotnet build src/Launcher -c Release
 ```
 
-会顺带编译插件。`src/Launcher/bin/Release/net48/` 整个文件夹就是成品。
+会顺带编译插件，下载 BepInEx 官方压缩包并核对校验值，一起嵌进 `src/Launcher/bin/Release/net48/AliceGearAssistant.exe`，这一个文件就是成品。
+
+打出发给别人的压缩包（得到 `dist/AliceGearAssistant-<版本>.zip`）：
+
+```
+powershell -ExecutionPolicy Bypass -File release\build.ps1 0.1.0-beta.1
+```
 
 - 游戏目录会从 DMM 的配置里自动找。找不到就加 `-p:AgaGameDir=游戏目录`，或设环境变量 `AGA_GAME_DIR`。
-- 只编译窗口程序，手边没有游戏时加 `-p:SkipPlugin=true`。
+- 界面字体由 `src/Launcher/Fonts/build_fonts.py` 从资源圆体裁剪生成，已经放在仓库里，平时不用重做。
 
 测试不用开游戏：
 
@@ -107,5 +116,13 @@ dotnet run --project tests/Plugin.Tests -c Release
 dotnet build tests/Launcher.Tests -c Release
 tests/Launcher.Tests/bin/Release/net48/Launcher.Tests.exe
 ```
+
+窗口测试加 `--only window --shots 文件夹` 可以存图。再加 `--art 游戏目录`，图里会带官方素材，**只能自己看，不要放进仓库、文档或发布页**。
+
+## 界面素材
+
+界面的配色、按钮、窗口照游戏的样子用矢量重画。图标、标志、地图和角色是运行时从你自己电脑上的游戏里读的，仓库和发布包里没有任何官方图片。游戏大改版后读不到时，会换成系统图标字体里的符号，功能不受影响。
+
+第三方组件和许可见 [release/第三方许可.txt](release/第三方许可.txt)。
 
 结构和接口约定见 [docs/design.md](docs/design.md)，怎么加任务见 [docs/writing-tasks.md](docs/writing-tasks.md)。

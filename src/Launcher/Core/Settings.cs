@@ -6,16 +6,24 @@ using System.Text;
 
 namespace AliceGearAssistant.Launcher
 {
-    /// <summary>设置，存在程序旁边的 local/settings.json。</summary>
+    /// <summary>设置，存在 settings.json。程序旁边有 local 文件夹就放那里，没有就放 %LOCALAPPDATA%\AliceGearAssistant。</summary>
     public sealed class Settings
     {
-        public static string LocalDir { get; set; } = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "local");
+        public static string LocalDir { get; set; } = FindLocal();
+
+        static string FindLocal()
+        {
+            var beside = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "local");
+            return Directory.Exists(beside) ? beside : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AliceGearAssistant");
+        }
         static string FilePath => Path.Combine(LocalDir, "settings.json");
 
         /// <summary>空表示自动找。</summary>
         public string GameDir = "";
         public bool Minimize = true, Restart = true, ExitGame, ScheduleOn;
         public string ScheduleTime = "07:00";
+        /// <summary>看板角色，1～11。</summary>
+        public int Navigator = 9;
         /// <summary>只记手动改过的勾选，其余按插件的默认值。</summary>
         public Dictionary<string, object> Tasks = new Dictionary<string, object>();
         /// <summary>原样传给插件的任务选项，例如 {"enter":{"fullDownload":true}}。</summary>
@@ -58,6 +66,7 @@ namespace AliceGearAssistant.Launcher
             s.ExitGame = o.Flag("exitGame");
             s.ScheduleOn = o.Flag("scheduleOn");
             if (Schedule.TryParse(o.Text("scheduleTime"), out _)) s.ScheduleTime = o.Text("scheduleTime");
+            if (o.Number("navigator") is double n && n >= 1 && n <= Art.Characters) s.Navigator = (int)n;
             s.Tasks = o.Get("tasks") as Dictionary<string, object> ?? s.Tasks;
             s.Options = o.Get("options") as Dictionary<string, object> ?? s.Options;
             var known = o.Items("known").ConvertAll(TaskInfo.From);
@@ -67,7 +76,7 @@ namespace AliceGearAssistant.Launcher
 
         public void Save() => Files.Write(FilePath, Json.Write(new Dictionary<string, object>
         {
-            ["gameDir"] = GameDir, ["minimize"] = Minimize, ["restart"] = Restart, ["exitGame"] = ExitGame, ["scheduleOn"] = ScheduleOn, ["scheduleTime"] = ScheduleTime,
+            ["gameDir"] = GameDir, ["minimize"] = Minimize, ["restart"] = Restart, ["exitGame"] = ExitGame, ["scheduleOn"] = ScheduleOn, ["scheduleTime"] = ScheduleTime, ["navigator"] = (double)Navigator,
             ["tasks"] = Tasks, ["options"] = Options, ["known"] = Known.ConvertAll(t => t.ToJson()),
         }));
     }
