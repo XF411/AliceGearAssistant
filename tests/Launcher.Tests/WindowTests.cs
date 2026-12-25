@@ -43,7 +43,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Program.Check("点一下就装好", new GameFolder(root).Plugin() == PluginState.Ready && !model.HasNotice, model.Notice);
             Tab("settingsTab");
             Program.Check("设置页的状态", model.PluginText.Contains("最新") && model.LoaderText == "已安装");
-            Program.Check("选项默认值", model.Options.Select(o => o.On).SequenceEqual(new[] { true, true, true, false }) && model.StoryStages == "10");
+            Program.Check("选项默认值", model.Options.Select(o => o.On).SequenceEqual(new[] { true, true, true, true, false }) && model.StoryStages == "10");
             model.Options[0].On = false;
             model.StoryStages = "abc";
             model.StoryStages = "3";

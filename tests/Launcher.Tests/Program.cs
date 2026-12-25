@@ -163,6 +163,10 @@ namespace AliceGearAssistant.Launcher.Tests
             Check("睡过头一会儿", Schedule.Due(D(25, 3, 0), D(25, 7, 20), at) == true);
             Check("睡过头太久", Schedule.Due(D(25, 3, 0), D(25, 12, 0), at) == false);
             Check("睡了两天，醒来刚好到点", Schedule.Due(D(23, 3, 0), D(25, 7, 1), at) == true);
+            Check("时间没被改", !Schedule.ClockMoved(D(25, 7, 0), D(25, 7, 0, 1), TimeSpan.FromSeconds(1)));
+            Check("睡眠不算改时间", !Schedule.ClockMoved(D(25, 3, 0), D(25, 7, 0), TimeSpan.FromHours(4)));
+            Check("往后调了时间", Schedule.ClockMoved(D(25, 7, 0), D(25, 10, 0), TimeSpan.FromSeconds(1)));
+            Check("往回调了时间", Schedule.ClockMoved(D(25, 7, 0), D(25, 4, 0), TimeSpan.FromSeconds(1)));
             Check("跨午夜", Schedule.Due(D(25, 23, 59, 59), D(26, 0, 0, 0), TimeSpan.Zero) == true);
             Check("下次", Schedule.Next(D(25, 6, 0), at) == D(25, 7, 0) && Schedule.Next(D(25, 7, 0), at) == D(26, 7, 0));
         }

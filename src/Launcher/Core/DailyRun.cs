@@ -139,13 +139,14 @@ namespace AliceGearAssistant.Launcher
             else if (folder.Plugin() == PluginState.Outdated) log.Warn("游戏里的插件不是最新的，下次启动游戏时会自动更新");
 
             Phase = "等插件就绪";
-            var since = DateTime.UtcNow;
+            var since = Steady.Now;
             while (s.State != LinkState.Ready)
             {
                 if (s.State == LinkState.NoGame) throw new GiveUp(RunReport.NotStarted, "游戏启动后马上退出了，请直接从 DMM 启动一次看看");
                 if (launched && settings.Minimize && s.Window != IntPtr.Zero && !s.Minimized) Native.Minimize(s.Window);
-                // 游戏早就开着却没有插件，再等也不会有
-                var waited = !launched && s.State == LinkState.NoPlugin ? s.Uptime : DateTime.UtcNow - since;
+                // 游戏早就开着却没有插件，再等也不会有。游戏开了多久是按系统时间算的，时间被往回调过会偏小，所以取大的
+                var waited = Steady.Now - since;
+                if (!launched && s.State == LinkState.NoPlugin && s.Uptime > waited) waited = s.Uptime;
                 if (waited > limits.Plugin) throw new GiveUp(RunReport.NotStarted, s.Dialog != null ? "游戏弹着系统消息框：" + s.Dialog : s.State == LinkState.NoPlugin
                     ? "游戏开着，但插件没有加载。请关掉游戏再试；还不行就看 " + folder.LoaderLog
                     : "插件一直没有响应，请重启游戏再试");
@@ -163,13 +164,13 @@ namespace AliceGearAssistant.Launcher
 
         async Task<Snapshot> LaunchDone()
         {
-            var since = DateTime.UtcNow;
+            var since = Steady.Now;
             var hinted = false;
             while (true)
             {
                 var s = await Next();
                 if (s.State != LinkState.NoGame) return s;
-                var waited = DateTime.UtcNow - since;
+                var waited = Steady.Now - since;
                 if (s.Dialog != null) Phase = "启动程序弹出了消息框：" + s.Dialog;
                 else if (waited > limits.LaunchHint && !hinted)
                 {
@@ -184,11 +185,11 @@ namespace AliceGearAssistant.Launcher
         /// <summary>刚启动时游戏在加载，会有几秒不响应，多试几次。</summary>
         async Task Insist(Snapshot game, Func<Task> ask)
         {
-            var since = DateTime.UtcNow;
+            var since = Steady.Now;
             while (true)
             {
                 try { await ask(); return; }
-                catch (Exception e) when (PluginClient.IsSilent(e) && DateTime.UtcNow - since < limits.Plugin) { }
+                catch (Exception e) when (PluginClient.IsSilent(e) && Steady.Now - since < limits.Plugin) { }
                 if ((await Next()).Client != game.Client) throw new GiveUp(RunReport.NotStarted, "游戏启动后马上退出了，请直接从 DMM 启动一次看看");
             }
         }
@@ -273,7 +274,7 @@ namespace AliceGearAssistant.Launcher
         async Task Close()
         {
             Phase = "关闭游戏";
-            var since = DateTime.UtcNow;
+            var since = Steady.Now;
             var asked = false;
             while (true)
             {
@@ -282,7 +283,7 @@ namespace AliceGearAssistant.Launcher
                 if (!asked && s.Client != null)
                     try { await s.Client.Quit(); asked = true; }
                     catch (Exception e) when (PluginClient.IsSilent(e) || e is PluginError) { }
-                if (DateTime.UtcNow - since > limits.Exit) throw new GiveUp(RunReport.Failed, "没能关掉游戏，请手动关闭");
+                if (Steady.Now - since > limits.Exit) throw new GiveUp(RunReport.Failed, "没能关掉游戏，请手动关闭");
             }
         }
     }

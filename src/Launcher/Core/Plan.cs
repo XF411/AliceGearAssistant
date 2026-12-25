@@ -59,5 +59,8 @@ namespace AliceGearAssistant.Launcher
             while (next.AddDays(1) <= now) next = next.AddDays(1);
             return now - next <= Late;
         }
+
+        /// <summary>两次检查之间系统时间有没有被改过。steady 是这段时间实际过了多久，睡眠也算在内。</summary>
+        public static bool ClockMoved(DateTime last, DateTime now, TimeSpan steady) => (now - last - steady).Duration() > TimeSpan.FromMinutes(2);
     }
 }

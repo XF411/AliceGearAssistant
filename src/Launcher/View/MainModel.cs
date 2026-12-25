@@ -25,6 +25,7 @@ namespace AliceGearAssistant.Launcher
         PluginState plugin;
         string loaderProblem, settingsProblem;
         DateTime scheduleChecked = DateTime.Now;
+        TimeSpan scheduleSteady = Steady.Now;
         bool closed, asked;
 
         public MainModel(DailyRun.Limits limits = null)
@@ -310,7 +311,14 @@ namespace AliceGearAssistant.Launcher
             var now = DateTime.Now;
             var from = scheduleChecked;
             scheduleChecked = now;
+            var passed = Steady.Now - scheduleSteady;
+            scheduleSteady += passed;
             if (!settings.ScheduleOn || !Schedule.TryParse(settings.ScheduleTime, out var at)) return;
+            if (Schedule.ClockMoved(from, now, passed))
+            {
+                log.Warn($"电脑时间被改成了 {now:MM-dd HH:mm}，定时按新的时间算，中间跳过的不补跑");
+                return;
+            }
             var due = Schedule.Due(from, now, at);
             if (due == null) return;
             if (due == false) log.Warn("错过了今天的定时（当时电脑在睡眠或程序卡住），没有补跑");

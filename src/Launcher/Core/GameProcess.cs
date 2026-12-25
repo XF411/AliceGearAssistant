@@ -20,7 +20,8 @@ namespace AliceGearAssistant.Launcher
             var found = 0;
             foreach (var p in Process.GetProcessesByName(name))
                 using (p)
-                    if (string.Equals(Path.GetDirectoryName(Native.ProcessPath(p.Id)), root.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)) found = p.Id;
+                    // 正在退出的进程查不到路径
+                    if (Native.ProcessPath(p.Id) is string path && path.Length > 0 && string.Equals(Path.GetDirectoryName(path), root.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)) found = p.Id;
             return found;
         }
 

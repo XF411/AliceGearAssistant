@@ -42,7 +42,7 @@ namespace AliceGearAssistant.Launcher
         PluginStatus status;
         long logAt;
         string progress, trouble;
-        DateTime progressAt, answeredAt;
+        TimeSpan progressAt, answeredAt;
 
         public GameLink(Func<GameFolder> folder, Journal journal)
         {
@@ -100,19 +100,19 @@ namespace AliceGearAssistant.Launcher
                 status = await client.Status();
                 await ReadLog();
                 s.State = LinkState.Ready;
-                answeredAt = DateTime.UtcNow;
+                answeredAt = Steady.Now;
                 if (status.Idle || progress != Signature()) Moved(Signature());
             }
             catch (Exception e) when (PluginClient.IsSilent(e)) { }
             catch (PluginError e) { journal.Warn("插件报错：" + e.Message); }
             s.Status = status;
-            s.Quiet = DateTime.UtcNow - (s.State == LinkState.Ready ? progressAt : answeredAt);
+            s.Quiet = Steady.Now - (s.State == LinkState.Ready ? progressAt : answeredAt);
             return s;
         }
 
         string Signature() => status.State + "|" + status.Task + "|" + status.Step + "|" + status.Results.Count + "|" + logAt;
 
-        void Moved(string signature) { progress = signature; progressAt = DateTime.UtcNow; }
+        void Moved(string signature) { progress = signature; progressAt = Steady.Now; }
 
         async Task ReadLog()
         {
