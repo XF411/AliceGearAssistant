@@ -47,7 +47,7 @@ namespace AliceGearAssistant
                     case Kind.Enhance: return $"强化装备 {Goal} 级";
                     case Kind.Multi: return $"多人任务 {Goal} 次";
                     case Kind.Actress: case Kind.Birthday: case Kind.Birthday2: return $"指定角色通关 {Goal} 次";
-                    case Kind.Event: return "活动任务" + (Original == "" ? "" : $"「{Original}」");
+                    case Kind.Event: return Original == "" ? "活动任务" : "活动任务 " + Original;
                     default: return Original == "" ? "不认识的任务" : $"「{Original}」";
                 }
             }

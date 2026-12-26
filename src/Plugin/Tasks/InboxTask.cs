@@ -45,7 +45,7 @@ namespace AliceGearAssistant
             }
             yield return Windows.CloseAll();
 
-            if (received > 0) ctx.Finish(Outcome.Done, $"领了 {received} 件" + (left > 0 ? $"，还有 {left} 件因为持有上限等原因没收下" : ""));
+            if (received > 0) ctx.Finish(left > 0 ? Outcome.Blocked : Outcome.Done, $"领了 {received} 件" + (left > 0 ? $"，还有 {left} 件因为持有上限等原因没收下" : ""));
             else if (left > 0) ctx.Finish(Outcome.Blocked, $"{left} 件都收不下，多半是到了持有上限，请整理后再领");
             else ctx.Finish(Outcome.Nothing, "受取箱是空的");
         }

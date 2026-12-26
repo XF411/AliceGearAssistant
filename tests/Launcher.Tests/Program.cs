@@ -139,7 +139,13 @@ namespace AliceGearAssistant.Launcher.Tests
             var all = new[] { "enter", "inbox", "mission_claim", "beginner_claim", "free_gacha", "gear_shop_free", "analyze", "auto_battle", "verify" }.Select(i => T(i)).Concat(new[] { T("brand_new"), T("story", false) }).ToList();
             string Join(IEnumerable<string> x) => string.Join(",", x);
             var full = Join(Plan.Daily(all, t => t.DefaultOn));
-            Check("完整顺序", full == "enter,inbox,mission_claim,beginner_claim,free_gacha,gear_shop_free,analyze,auto_battle,analyze,brand_new,mission_claim,inbox,verify", full);
+            Check("完整顺序", full == "enter,inbox,free_gacha,gear_shop_free,analyze,auto_battle,analyze,brand_new,beginner_claim,mission_claim,inbox,verify", full);
+            var drain = Plan.Daily(Plan.Fallback, t => t.DefaultOn || t.Id == "analyze_loop");
+            Check("等解析前领战斗奖励，之后再次领奖核对", drain.IndexOf("mission_claim") > drain.IndexOf("auto_battle")
+                && drain.IndexOf("mission_claim") < drain.IndexOf("analyze_loop") && drain.LastIndexOf("mission_claim") > drain.IndexOf("analyze_loop") && drain.Last() == "verify");
+            Check("单开循环解析不额外领奖", Join(Plan.Daily(Plan.Fallback, t => t.Id == "analyze_loop")) == "analyze_loop");
+            var multiPlan = Plan.Daily(Plan.Fallback, t => t.DefaultOn || t.Id == "private_multi");
+            Check("联机之后才领任务，最后核对", multiPlan.IndexOf("private_multi") > 0 && multiPlan.IndexOf("mission_claim") > multiPlan.IndexOf("private_multi") && multiPlan.Last() == "verify");
             var one = Join(Plan.Daily(all, t => t.Id == "inbox"));
             Check("只勾一个就只跑一次", one == "inbox", one);
             var two = Join(Plan.Daily(all, t => t.Id == "inbox" || t.Id == "mission_claim"));
@@ -234,7 +240,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Fresh("normal");
             var minimized = false;
             var (r, log) = Play("", daily: true, each: (l, _) => minimized |= l.Now.Minimized);
-            Check("完整一轮", r.ExitCode == 0 && r.Results.Count == 11 && r.Problem == "" && r.Restarts == 0, r.ExitCode + " " + Show(r) + r.Problem);
+            Check("完整一轮", r.ExitCode == 0 && r.Results.Count == 10 && r.Problem == "" && r.Restarts == 0, r.ExitCode + " " + Show(r) + r.Problem);
             Check("新任务排在收尾之前", Show(r).Contains("analyze:done,extra:done,mission_claim:done,inbox:done,verify:done"), Show(r));
             Check("默认不勾的没跑", !Show(r).Contains("story"));
             Check("窗口最小化过", minimized);

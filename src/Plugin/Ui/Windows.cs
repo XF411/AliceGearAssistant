@@ -96,7 +96,7 @@ namespace AliceGearAssistant
         }
 
         /// <summary>关掉最上面的窗口，等它消失。认不出怎么关就报要人处理。</summary>
-        public static IEnumerator CloseTop()
+        public static IEnumerator CloseTop(GameType keep = null)
         {
             var fx = Ui.Find(PointFx);
             if (Ui.Visible(fx))
@@ -106,6 +106,8 @@ namespace AliceGearAssistant
             }
             var w = Top();
             if (w == null) yield break;
+            // 奖励或换券动画可能自行关闭。等待时如果露出了底下那层，让调用方重新判断，不能顺手关掉。
+            var frame = w.Frame;
             var limit = Clock.Now + 20;
             while (!w.Ready || !w.Body)
             {
@@ -114,10 +116,11 @@ namespace AliceGearAssistant
                 if (Clock.Now > limit) throw TaskEnd.Failed("窗口一直没有打开完");
                 yield return 0.1f;
                 w = Top();
-                if (w == null) yield break;
+                if (w == null || w.Frame != frame) yield break;
             }
 
             var body = w.Body;
+            if (keep != null && keep.Is(body)) yield break;
             Log.Info("关窗：" + w.BodyType);
             if (Bare[2].Is(body)) { yield return Ui.Wait("登录倒计时放完", () => Gone(body) || Top()?.Body != body, 30); yield break; }
             if (Tips.Any(t => t.Is(body))) yield return TurnToLastPage(body);
@@ -168,7 +171,7 @@ namespace AliceGearAssistant
                 }
                 if (keep.Is(Top()?.Body)) yield break;
                 if (!All().Any(w => keep.Is(w.Body))) throw TaskEnd.Failed("窗口不见了：" + keep.FullName);
-                yield return CloseTop();
+                yield return CloseTop(keep);
             }
             throw TaskEnd.Failed("窗口关了 40 次还有，停在：" + Top()?.BodyType);
         }

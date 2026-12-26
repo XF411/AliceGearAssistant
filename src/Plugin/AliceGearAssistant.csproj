@@ -15,6 +15,7 @@
     <Reference Include="$(AgaBepInEx)\0Harmony.dll" Private="false" />
     <!-- 只引用引擎程序集。游戏自己的类一律走 Game/ 里的反射封装 -->
     <Reference Include="$(AgaManaged)\UnityEngine.dll" Private="false" />
+    <Reference Include="$(AgaManaged)\UnityEngine.IMGUIModule.dll" Private="false" />
     <Reference Include="$(AgaManaged)\UnityEngine.CoreModule.dll" Private="false" />
     <Reference Include="$(AgaManaged)\UnityEngine.InputLegacyModule.dll" Private="false" />
     <Reference Include="$(AgaManaged)\UnityEngine.UI.dll" Private="false" />

@@ -22,6 +22,7 @@ namespace AliceGearAssistant
         {
             var already = Home.Ready && !Home.Stale;
             yield return Home.Go(ctx);
+            ctx.Round.ScoutAtHome = ScoutBalance.Read();
             ctx.Finish(Outcome.Done, already ? "本来就在主页" : "已进入主页");
         }
     }

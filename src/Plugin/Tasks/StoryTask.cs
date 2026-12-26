@@ -82,7 +82,7 @@ namespace AliceGearAssistant
         /// <summary>主页有新功能引导时也要能开始，所以自己走到主页。</summary>
         public override bool StartsAtHome => false;
         public override float TimeoutSeconds => 4 * 3600;
-        public override ApiGroup[] Needs => new[] { api, Quest.Api, ScrollList.Api };
+        public override ApiGroup[] Needs => new[] { api, Quest.Api, ScrollList.Api, CapacityWarning.Api };
 
         public override IEnumerator Run(TaskContext ctx)
         {
@@ -208,17 +208,25 @@ namespace AliceGearAssistant
 
         // ───── 战斗 ─────
 
-        static IEnumerator Depart(TaskContext ctx)
+        internal static IEnumerator SelectSupporter(bool highest = false)
         {
             Component Panel() => supporters.Get<Component>(GameState.SubPage);
             if (supportersShown.Get<bool>(Panel()))
             {
                 // 优先带别的玩家的角色，她会自己打
                 var all = ScrollList.Items(supporterList.Get(Panel()));
-                var pick = all.FirstOrDefault(s => supporterPlayer.Get(supporterInfo.Get(s)) != null) ?? all.FirstOrDefault(s => supporterInfo.Get(s) != null) ?? all[0];
+                if (highest) all = all.OrderByDescending(s => supporterInfo.Get(s) == null ? 0 : WeekdayBattle.Level(supporterPlayer.Get(supporterInfo.Get(s)))).ToList();
+                var pick = all.FirstOrDefault(s => supporterInfo.Get(s) != null && supporterPlayer.Get(supporterInfo.Get(s)) != null)
+                    ?? all.FirstOrDefault(s => supporterInfo.Get(s) != null) ?? all.FirstOrDefault();
+                if (pick == null) throw TaskEnd.Blocked("没有找到可用的支援选项，未出击");
                 yield return ScrollList.Tap("选支援者", () => supporterList.Get<Component>(Panel()), s => s == pick, () => !supportersShown.Get<bool>(Panel()));
                 yield return 0.5f;
             }
+        }
+
+        static IEnumerator Depart(TaskContext ctx)
+        {
+            yield return SelectSupporter();
             bool Left() => Ui.Find(Battle) || !Briefing.Is(GameState.SubPage);
             yield return Ui.Click("出击", () => submit.Get<Component>(GameState.SubPage), () => Windows.Top() != null || Left(), once: true);
             while (!Left())
@@ -226,7 +234,7 @@ namespace AliceGearAssistant
                 yield return Ui.Wait("出击确认窗", () => Left() || Windows.Top()?.Ready == true, 120);
                 if (Left()) break;
                 if (Windows.Has(GearOver)) throw TaskEnd.Blocked("装备超过持有上限，不能出击，请先整理装备");
-                if (!Windows.Has(Windows.Dialog)) throw TaskEnd.Blocked("出击前出现了不认识的窗口：" + Windows.Top()?.BodyType);
+                if (!CapacityWarning.Known(Windows.Body(Windows.Dialog))) throw TaskEnd.Blocked("出击前出现了不认识的窗口，未确认：" + Windows.Top()?.BodyType);
                 ctx.Warn("出击前的提示：" + Windows.Text(Windows.Body(Windows.Dialog)));
                 yield return Windows.Answer("出击", true);
                 yield return Ui.Wait("进入战斗", () => Left() || Windows.Top() != null, 120);
@@ -267,16 +275,7 @@ namespace AliceGearAssistant
 
                 turn++;
                 acted = Clock.Now;
-                for (var i = 0; i < 6 && CanAct && !Ui.TopAt(blank); i++)
-                {
-                    yield return Ui.TapPoint(blank);
-                    yield return 0.1f;
-                }
-                var ready = ReadySkills();
-                if (ready.Count > 0 && CanAct) yield return Ui.TapPoint(Ui.ScreenRect((RectTransform)ready[turn % ready.Count].transform).center, 0.08f);
-                // 隔几下往旁边挪一挪，左右轮流
-                if (turn % 5 == 0 && CanAct && !Ui.TopAt(blank))
-                    yield return Ui.Drag(blank, blank + new Vector2(Screen.width * (turn % 10 == 0 ? 0.09f : -0.09f), Screen.height * 0.03f), 0.15f, 0.4f);
+                yield return CombatTurn(turn);
             }
             var won = isCleared.Get<bool>(battleResult.Get(user.Get()));
             yield return Quest.LeaveResult(ctx, guides: true);
@@ -284,7 +283,34 @@ namespace AliceGearAssistant
         }
 
         /// <summary>轮到玩家操作。战斗刚载入时里面的东西还没建好，读不到就当不能操作。</summary>
-        static bool CanAct
+        internal static ApiGroup CombatApi => api;
+
+        internal static IEnumerator CombatTurn(int turn, bool single = false)
+        {
+            if (!(Blank() is Vector2 blank)) { yield return 0.2f; yield break; }
+            for (var i = 0; i < (single ? 3 : 6) && CanAct && !Ui.TopAt(blank); i++)
+            {
+                yield return Ui.TapPoint(blank);
+                yield return 0.1f;
+            }
+            var ready = ReadySkills();
+            if (ready.Count > 0 && CanAct) yield return Ui.TapPoint(Ui.ScreenRect((RectTransform)ready[turn % ready.Count].transform).center, 0.08f);
+            // 单人补关先使用装备技能，再叫出已选的支援角色。协力不走这个入口。
+            if (single && CanAct && WeekdayBattle.SupportButton() is Component call)
+            {
+                yield return Ui.TapPoint(Ui.ScreenRect((RectTransform)call.transform).center, 0.1f);
+                if (WeekdayBattle.SupportButton() == null) Log.Info("单人支援已响应");
+            }
+            // 单人连着横移几次再换边，避免立刻折返撞上上一波子弹。
+            if ((single || turn % 5 == 0) && CanAct && !Ui.TopAt(blank))
+            {
+                bool right = single ? (turn - 1) / 3 % 2 == 0 : turn % 10 == 0;
+                var delta = new Vector2(Screen.width * (right ? 0.09f : -0.09f), Screen.height * (single ? 0.04f : 0.03f));
+                yield return Ui.Drag(blank, blank + delta, 0.15f, single ? 0.55f : 0.4f);
+            }
+        }
+
+        internal static bool CanAct
         {
             get
             {

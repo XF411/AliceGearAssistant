@@ -43,6 +43,9 @@ namespace AliceGearAssistant
             stopping = false;
         }
 
+        public bool MuteMinimized => Busy && !(options != null && options.TryGetValue("enter", out var opt)
+            && opt is Dictionary<string, object> map && map.TryGetValue("muteMinimized", out var value) && value is false);
+
         public bool Busy { get; private set; }
         public string State => !Busy ? "idle" : stopping ? "stopping" : "running";
         public TaskContext Current { get; private set; }

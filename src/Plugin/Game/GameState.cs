@@ -15,6 +15,7 @@ namespace AliceGearAssistant
         static readonly GameType UserStatus = Api.Type("UserStatus");
         static readonly GameMember userStatus = UserStatus.Singleton();
         static readonly GameMember resource = UserStatus.Member("resource");
+
         static readonly GameMember gem = Api.Type("UserData.Resource").Member("Gem");
         static readonly GameMember tutorial = UserStatus.Member("tutorialData");
         static readonly GameType TutorialData = Api.Type("UserData.TutorialData");
@@ -141,6 +142,8 @@ namespace AliceGearAssistant
                 var es = EventSystem.current;
                 if (!es || !es.isActiveAndEnabled) return "游戏在加载，暂时不接受操作";
                 if (sceneChanging.Get<bool>()) return "正在切换场景";
+                // 必需资源下载窗会在游戏页面切换期间等待用户确认，仍由 Ui 核对弹窗与按钮命中。
+                if (Scene == "install" && Pregame.DownloadVisible) return Connecting ? "正在和服务器通信" : null;
                 if (pageChanging.Get<bool>()) return "正在切换页面";
                 if (Connecting) return "正在和服务器通信";
                 var fade = transitionFade.Get();

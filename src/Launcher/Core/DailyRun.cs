@@ -142,7 +142,7 @@ namespace AliceGearAssistant.Launcher
                 GameProcess.Launch();
                 s = await LaunchDone();
             }
-            else if (folder.Plugin() == PluginState.Outdated) log.Warn("游戏里的插件不是最新的，下次启动游戏时会自动更新");
+            else if (folder.Plugin() == PluginState.Outdated) throw new UserError("游戏仍在运行旧插件，可能把每日票花在主线。请退出游戏后再开始，以便更新插件");
 
             Phase = "等插件就绪";
             var since = Steady.Now;

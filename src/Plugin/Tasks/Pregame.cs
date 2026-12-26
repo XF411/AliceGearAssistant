@@ -54,6 +54,8 @@ namespace AliceGearAssistant
             }
         }
 
+        public static bool DownloadVisible => Windows.Has(Install);
+
         double since;
         string lastState;
 

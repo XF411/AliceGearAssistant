@@ -69,7 +69,7 @@ namespace AliceGearAssistant.Launcher
         static readonly Dictionary<string, string> glyphs = new Dictionary<string, string>
         {
             ["enter"] = "\uE80F", ["inbox"] = "\uE7B8", ["mission_claim"] = "\uE9D5", ["beginner_claim"] = "\uE82D", ["free_gacha"] = "\uE8FA",
-            ["gear_shop_free"] = "\uE7BF", ["analyze"] = "\uE721", ["auto_battle"] = "\uE945", ["verify"] = "\uE73A", ["story"] = "\uE82D",
+            ["gear_shop_free"] = "\uE7BF", ["private_multi"] = "\uE716", ["analyze_loop"] = "\uE895", ["analyze"] = "\uE721", ["auto_battle"] = "\uE945", ["verify"] = "\uE73A", ["story"] = "\uE82D",
         };
 
         bool running;

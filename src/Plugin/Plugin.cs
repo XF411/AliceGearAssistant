@@ -20,6 +20,9 @@ namespace AliceGearAssistant
         static readonly ApiGroup[] always = { GameState.Api, Windows.Api, Guide.Api, Home.Api, Pregame.Api, Ui.Protection };
 
         readonly MainThread main = new MainThread();
+        readonly ManualCombat combat = new ManualCombat();
+        readonly MinimizedSound sound = new MinimizedSound();
+        bool combatReady;
         Runner runner;
         HttpServer server;
         string runtime;
@@ -49,6 +52,7 @@ namespace AliceGearAssistant
                 Cleanup = VirtualPointer.Off,
                 Finished = Save,
             };
+            combatReady = Missing(new StoryTask()) == null && ManualCombat.Ready;
             var api = new Api(runner)
             {
                 Where = () => GameState.Api.Ok ? (GameState.PageName, GameState.Scene, GameState.LoggedIn) : ("", GameState.Scene, false),
@@ -57,20 +61,26 @@ namespace AliceGearAssistant
             };
             server = new HttpServer(r => main.Run(() => api.Handle(r)));
             server.Start();
-            Write("session.json", Api.Map("port", server.Port, "token", server.Token, "pid", Process.GetCurrentProcess().Id, "version", Version, "gameVersion", Application.version));
-            Log.Info($"已启动，版本 {Version}，游戏版本 {Application.version}");
+            var build = FileVersionInfo.GetVersionInfo(Info.Location).ProductVersion?.Split('+')[0] ?? Version;
+            Write("session.json", Api.Map("port", server.Port, "token", server.Token, "pid", Process.GetCurrentProcess().Id, "version", build, "gameVersion", Application.version));
+            Log.Info($"已启动，版本 {build}，游戏版本 {Application.version}");
         }
 
         void Update()
         {
             Clock.Advance(Time.unscaledDeltaTime);
             main.Pump();
+            if (combatReady) combat.Tick(runner.Busy);
+            sound.Tick(runner.MuteMinimized);
             runner.Tick(Clock.Now);
             if (Clock.Now >= quitAt) { quitAt = double.MaxValue; Log.Info("退出游戏"); Application.Quit(); }
         }
 
+        void OnGUI() => combat.Draw();
+
         void OnApplicationQuit()
         {
+            sound.Restore();
             server?.Stop();
             try { File.Delete(Path.Combine(runtime, "session.json")); }
             catch (IOException) { }

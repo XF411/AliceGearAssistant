@@ -71,7 +71,7 @@ namespace AliceGearAssistant
             yield return Windows.CloseAll();
 
             var rest = full > 0 ? $"{full} 条会超过持有上限，没有领" : "";
-            if (claimed > 0) ctx.Finish(Outcome.Done, $"领了 {claimed} 条" + (full > 0 ? "；" + rest : ""));
+            if (claimed > 0) ctx.Finish(full > 0 ? Outcome.Blocked : Outcome.Done, $"领了 {claimed} 条" + (full > 0 ? "；" + rest : ""));
             else if (full > 0) ctx.Finish(Outcome.Blocked, rest);
             else ctx.Finish(Outcome.Nothing, "没有可领的");
         }
@@ -102,7 +102,7 @@ namespace AliceGearAssistant
             {
                 yield return Ui.Click("打开任务详情", () => openDetail.Get<Component>(mission.Get(RowOf())), () => Windows.Has(Detail));
                 yield return Ui.Click("领取", () => receive.Get<Component>(Windows.Body(Detail)), () => !Detail.Is(Windows.Top()?.Body), once: true);
-                yield return Windows.CloseUntil(Detail);
+                // 换券时详情窗可能自己退出，只保留任务列表，随后按任务 ID 复核。
             }
             yield return Windows.CloseUntil(Window);
             if (Claimable(tab).Any(Same)) throw TaskEnd.Failed("点了领取，但这一条还是没领的状态");

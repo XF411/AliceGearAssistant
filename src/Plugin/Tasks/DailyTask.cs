@@ -98,6 +98,7 @@ namespace AliceGearAssistant
 
         /// <summary>付费货币余额。开始时还没登录，就取登录后第一次读到的值。</summary>
         public long? GemBefore, GemAfter;
+        public ScoutBalance ScoutAtHome;
 
         /// <summary>每日任务的最终状态，每项是 {type, id, progress, goal, endAt, status}。读到新的就整份换掉。</summary>
         public List<object> DailyMissions;

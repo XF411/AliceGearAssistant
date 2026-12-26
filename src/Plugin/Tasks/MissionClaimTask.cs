@@ -114,6 +114,7 @@ namespace AliceGearAssistant
         {
             ctx.Step("打开任务窗");
             yield return MissionWindow.Open();
+            var balance = ScoutBalance.Read();
             var received = 0;
             var left = new List<string>();
             foreach (var tab in new[] { 0, 1, 2 })
@@ -140,7 +141,7 @@ namespace AliceGearAssistant
             var open = daily.Cast<Dictionary<string, object>>().Count(m => (int)m["status"] == 0);
             var note = open > 0 ? $"；每日任务还有 {open} 条没达成" : "";
             var full = left.Count > 0 ? "没领成：" + string.Join("、", left) + "，多半是到了持有上限" : "";
-            if (received > 0) ctx.Finish(Outcome.Done, $"领了 {received} 件" + (full == "" ? "" : "；" + full) + note);
+            if (received > 0) ctx.Finish(left.Count > 0 ? Outcome.Blocked : Outcome.Done, $"领了 {received} 件，{ScoutBalance.Compare(balance, ScoutBalance.Read())}" + (full == "" ? "" : "；" + full) + note);
             else if (left.Count > 0) ctx.Finish(Outcome.Blocked, full + note);
             else ctx.Finish(Outcome.Nothing, "没有可领的" + note);
         }

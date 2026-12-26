@@ -53,8 +53,11 @@
 |---|---|---|
 | `enter.followGuides` | true | 主页有新解锁功能的引导时，自动跟着走完 |
 | `enter.fullDownload` | false | 标题阶段问要不要现在下载全部资源时选“是” |
-| `auto_battle.stage` | 空 | 指定打哪一关，写主线关卡的表内 ID；空着就打最新能打的 |
-| `auto_battle.switchParty` | true | 为了指定武器、指定角色的每日任务换编队 |
+| `enter.muteMinimized` | true | 任意任务运行时，游戏最小化后暂时静音，退出任务或还原窗口恢复 |
+| `private_multi.evenIfFull` | true | 允许已识别的资源溢出警告，其他提示停下 |
+| `auto_battle.stage` | 空 | 旧版参数，非空时停下提示清除，不再打主线 |
+| `auto_battle.regularBattle` | false | 每日票耗尽后，按未通关列表普通出击，使用游戏内单人支援，战败核对放弃提示后退出，不重试或续关 |
+| `auto_battle.switchParty` | true | 优先满足关卡星标，再兼顾每日武器和角色。关闭后只用当前编队 |
 | `auto_battle.evenIfFull` | true | 金币、贝壳等到了持有上限也继续打，超出的会丢掉；关掉就停下报告 |
 | `story.stages` | 10 | 推主线最多推几关 |
 | `story.skipStory` | true | 剧情用官方的跳过按钮；关掉就一句一句点过去 |
@@ -90,18 +93,20 @@
 
 ## 每日任务
 
-登录奖励和ギアオク在日本时间 15:00 换日，每日任务在日本时间 0:00 到期（实测接口返回的 `endAt`）。每天固定时间跑一次，两边都不会漏。顺序：
+登录奖励和ギアオク在日本时间 15:00 换日，每日任务在日本时间 0:00 到期（实测接口返回的 `endAt`）。定时时应考虑任务时长，避免跨过重置点。顺序：
 
-`enter`（进主页并清弹窗）→ `inbox` → `mission_claim` → `beginner_claim` → `free_gacha`（只点 `freePlayBtn_`）→ `gear_shop_free` → `analyze` → `auto_battle`（用掉每日戦術計画書）→ `analyze` → `mission_claim` → `inbox` → `verify`（读每日任务数据，逐条列出没完成的和原因）。
+`enter`（进主页并清弹窗）→ `inbox` → `free_gacha`（只点 `freePlayBtn_`）→ `gear_shop_free` → `analyze` → `auto_battle`（曜日活动）→ `private_multi` → `analyze` → `story` → `analyze_loop` → `beginner_claim` → `mission_claim` → `inbox` → `verify`（读每日任务数据，逐条列出没完成的和原因）。
 
-另有默认关闭的 `story`（推主线，用于新号解锁功能）。
+其中 `private_multi`、`story` 和 `analyze_loop` 默认关闭。开启循环解析时，在等待之前先执行一遍已勾选的 `beginner_claim`、`mission_claim`、`inbox`，以免战斗奖励被长等待拖过重置时间。显式传入的任务序列保留调用方顺序。
 
 - `beginner_claim`、`mission_claim`：领了会超过持有上限的不领，列在结果里。
 - `free_gacha`：要自己选奖励的、能反复重抽的、在合集里的免费招募不抽，提示手动。
-- `analyze`：一轮里第一次先放充电快的贝壳，后面那次放充电久的。
-- `auto_battle`：只排每日票的张数，出击前再核对每一场用的都是每日票。指定武器的任务看的是编队里的装备，和打哪一关无关，所以是换编队，不是换关卡。同一章里有打过的关就打打过的，不替玩家推进没看的主线。
-- `verify`：指定武器、解析、领奖没做完报 `blocked`；强化装备、多人任务、活动任务、指定角色本程序不替玩家做，指揮官モード、解析还没解锁时也做不了，这些只列出来，不影响 `done`。
-- `story`：从最早没过的关卡往后推，顺着新手引导走；打输只重来一次，再输就放弃并报 `failed`。问答、小游戏、調査任務要手动。
+- `analyze` 优先同星凑满，第一次选快的，第二次选久的。提交后同时检查结果窗和库存。可选 `analyze_loop` 每两秒检查一次空槽，等待期间每分钟报进度，支持停止。
+- `auto_battle` 使用特别任务列表和关卡消息键。按星标第一项武器要求筛选已有队伍，兼顾每日任务条件。逐关选一次，再核对整个队列 ID 和票种。结算后检查已消耗张数与通关顺序，吻合时才续排未通关项。
+- `private_multi` 仅选当日协力。权限序号 2，对应随机和好友匹配均关闭。检查本人房主、实际人数、所选关卡，单人作战后解散自己的房间，每次回任务页确认计数精确加一。
+- `verify` 有未完成或未领取项、无法读到任务列表均报 `blocked`。活动、强化等只列出交给玩家处理。
+- Ctrl+F8 在日常空闲时切换当前单人战斗辅助。活动、调查、主线有独立类型白名单，联机、官方自动战斗、结算和失败窗口不接管。
+
 
 ## 复核后补充的要求
 

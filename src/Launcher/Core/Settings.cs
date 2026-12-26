@@ -70,7 +70,7 @@ namespace AliceGearAssistant.Launcher
             s.Tasks = o.Get("tasks") as Dictionary<string, object> ?? s.Tasks;
             s.Options = o.Get("options") as Dictionary<string, object> ?? s.Options;
             var known = o.Items("known").ConvertAll(TaskInfo.From);
-            if (known.Count > 0) s.Known = known;
+            if (known.Count > 0 && !known.Any(t => t.Id == "auto_battle" && t.Name == "用掉每日戦術計画書")) s.Known = known;
             return s;
         }
 

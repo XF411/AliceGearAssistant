@@ -101,12 +101,12 @@ namespace AliceGearAssistant
         }
 
         /// <summary>从结算页一路退回关卡列表。奖励和上限提示都关掉，“关注支援者”选不关注。</summary>
-        public static IEnumerator LeaveResult(TaskContext ctx, bool guides = false)
+        public static IEnumerator LeaveResult(TaskContext ctx, bool guides = false, Func<bool> returned = null)
         {
             ctx.Step("退出结算");
             var limit = Clock.Now + 180;
             var guided = double.MinValue;
-            while (!StagePage.Is(Page) || GameState.BusyReason != null)
+            while (!(returned?.Invoke() ?? StagePage.Is(Page)) || GameState.BusyReason != null)
             {
                 Runner.ThrowIfStopping();
                 if (Clock.Now > limit) throw TaskEnd.Failed("3 分钟没能退出结算页");

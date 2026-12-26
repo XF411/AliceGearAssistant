@@ -312,8 +312,10 @@ namespace AliceGearAssistant.Tests
 
             var special = Mission(DailyMission.Kind.Event, 1, 0, 0);
             special.Original = "見本";
-            Check("活动任务带上游戏里的说明，不然几条分不清", special.Text == "活动任务「見本」" && Mission(DailyMission.Kind.Event, 1, 0, 0).Text == "活动任务");
+            Check("活动任务带上游戏里的说明，不然几条分不清", special.Text == "活动任务 見本" && Mission(DailyMission.Kind.Event, 1, 0, 0).Text == "活动任务");
 
+            special.Original = "「見本」 阅读第1话";
+            Check("活动说明中有标题时不重复加引号", special.Text == "活动任务 「見本」 阅读第1话");
             var rifle = Mission(DailyMission.Kind.Weapon, 3, 0, 0, "2", "1");
             var hammer = Mission(DailyMission.Kind.Weapon, 3, 0, 0, "1", "2");
             var multi = Mission(DailyMission.Kind.Multi, 5, 0, 0);
@@ -324,6 +326,43 @@ namespace AliceGearAssistant.Tests
             Check("编队：一样多就不换", Best(2, hammer) == 2 && Best(0) == 0 && Best(1, multi) == 1);
             Check("编队：现在的是空队就换", Best(3) == 0);
 
+            Check("单人房及长等待默认关闭", !all["private_multi"].DefaultOn && !all["analyze_loop"].DefaultOn);
+            var progress = new DailyMission { Goal = 5, Left = 2, Status = 0 };
+            Check("已有三场时只补两场，不接受不变和跨日计数", PrivateMultiTask.Expected(progress, -1) && PrivateMultiTask.Expected(progress, 3)
+                && !PrivateMultiTask.Expected(progress, 2) && !PrivateMultiTask.Expected(progress, 1));
+            progress.Left = 0;
+            Check("未达成与剩余零次矛盾时不重打", !PrivateMultiTask.Expected(progress, -1));
+            progress.Status = 1;
+            Check("已完成联机不重打，最后一场也要核对增量", PrivateMultiTask.Expected(progress, -1)
+                && PrivateMultiTask.Expected(progress, 1) && !PrivateMultiTask.Expected(progress, 2));
+            Check("确认仅 ID 单人房主", PrivateMultiTask.Safe(2, false, false, true, 1));
+            Check("公开和好友房间都不打", !PrivateMultiTask.Safe(0, false, false, true, 1)
+                && !PrivateMultiTask.Safe(1, false, false, true, 1) && !PrivateMultiTask.Safe(2, true, false, true, 1)
+                && !PrivateMultiTask.Safe(2, false, true, true, 1));
+            Check("不是房主或人数异常就停止", !PrivateMultiTask.Safe(2, false, false, false, 1)
+                && !PrivateMultiTask.Safe(2, false, false, true, 0) && !PrivateMultiTask.Safe(2, false, false, true, 2));
+            Check("手动辅助允许活动和调查", ManualCombat.Allowed(120, false, false) && ManualCombat.Allowed(140, false, false));
+            Check("手动辅助拒绝联机和指挥官", !ManualCombat.Allowed(230, false, false)
+                && !ManualCombat.Allowed(120, true, false) && !ManualCombat.Allowed(140, false, true));
+            var levels = new[] { new Weekday { Level = 4 }, new Weekday { Level = 3, Status = 3 },
+                new Weekday { Level = 2, Status = 2 }, new Weekday { Level = 1, Status = 1 } };
+            Check("活动只打没过的不同难度", Weekday.Plan(levels, 5).Select(x => x.Level).SequenceEqual(new[] { 1, 4 }));
+            Check("每日票不足只能打余量", Weekday.Plan(levels, 1).Single().Level == 1 && Weekday.Plan(levels, 0).Count == 0);
+            Check("关卡武器优先于每日武器", Weekday.BestParty(parties, new List<DailyMission> { rifle }, 2, 2, true) == 0);
+            Check("关掉换队或无匹配不能误出击", Weekday.BestParty(parties, new List<DailyMission>(), 2, 2, false) == -1
+                && Weekday.BestParty(parties, new List<DailyMission>(), 2, 3, true) == -1);
+            Check("普通出击仅限目标活动、普通难度且未通关", WeekdayBattle.Matches(120, 0, 1, 8, 8)
+                && !WeekdayBattle.Matches(110, 0, 1, 8, 8) && !WeekdayBattle.Matches(120, 1, 1, 8, 8)
+                && !WeekdayBattle.Matches(120, 0, 2, 8, 8) && !WeekdayBattle.Matches(120, 0, 0, 9, 8));
+            var queued = new List<Weekday> { new Weekday { Id = 5 }, new Weekday { Id = 7 } };
+            Check("连打中断只在已通关和消耗一致时续排", Weekday.Confirmed(queued, new List<uint> { 5 }, 1)
+                && !Weekday.Confirmed(queued, new List<uint> { 7 }, 1) && !Weekday.Confirmed(queued, new List<uint> { 5 }, 0)
+                && !Weekday.Confirmed(queued, new List<uint> { 5 }, 2) && !Weekday.Confirmed(queued, new List<uint> { 5, 7 }, 1));
+            var grouped = new object[] { 1, 10, 11, 12, 13, 50 };
+            Check("招募点转券时对照两个余额", ScoutBalance.Compare(new ScoutBalance { Points = 99, Tickets = 1 }, new ScoutBalance { Points = 3, Tickets = 2 })
+                == "招募点 99 → 3，招募券 1 → 2" && ScoutBalance.Compare(null, null).Contains("待核对"));
+            Check("解析同星成组", AnalyzeTask.Pick(grouped, x => (int)x, 4, false, x => (int)x / 10)
+                .SequenceEqual(new object[] { 10, 11, 12, 13 }));
             var shells = new object[] { 60f, 5f, 300f, 15f, 5f };
             Check("贝壳：先挑充电快的", AnalyzeTask.Pick(shells, s => (float)s, 3, false).SequenceEqual(new object[] { 5f, 5f, 15f }));
             Check("贝壳：最后挑充电久的", AnalyzeTask.Pick(shells, s => (float)s, 2, true).SequenceEqual(new object[] { 300f, 60f }));
@@ -332,12 +371,12 @@ namespace AliceGearAssistant.Tests
             round.Results.Add(new TaskResult { Task = "auto_battle", Outcome = Outcome.Nothing, Detail = "没有每日戦術計画書" });
             var got = Mission(DailyMission.Kind.Analyze, 4, 1, 2);
             var (outcome, detail) = VerifyTask.Summary(new List<DailyMission> { got, multi }, round);
-            Check("核对：只剩要玩家自己做的算完成，但要列出来", outcome == Outcome.Done && detail.Contains("2 条，领了 1 条") && detail.Contains("多人任务 5 次") && detail.Contains("要你自己做"));
+            Check("核对：联机奖励没领不可算完成", outcome == Outcome.Blocked && detail.Contains("2 条，领了 1 条") && detail.Contains("多人任务 5 次") && detail.Contains("要你自己做"));
             (outcome, detail) = VerifyTask.Summary(new List<DailyMission> { got, rifle, multi }, round);
             Check("核对：该做的没做完不算完成，写明原因", outcome == Outcome.Blocked && detail.Contains("步枪") && detail.Contains("还差 3") && detail.Contains("没有每日戦術計画書"));
             round.Results.Add(new TaskResult { Task = "auto_battle", Outcome = Outcome.Locked, Detail = "要继续推主线" });
             (outcome, detail) = VerifyTask.Summary(new List<DailyMission> { got, rifle }, round);
-            Check("核对：功能没解锁的不算要人处理，但要列出来", outcome == Outcome.Done && detail.Contains("步枪") && detail.Contains("要继续推主线"));
+            Check("核对：未解锁时明确仍有缺口", outcome == Outcome.Blocked && detail.Contains("步枪") && detail.Contains("要继续推主线"));
             (outcome, detail) = VerifyTask.Summary(new List<DailyMission> { Mission(DailyMission.Kind.Enhance, 1, 1, 1) }, round);
             Check("核对：达成没领也不算完成", outcome == Outcome.Blocked && detail.Contains("没领到"));
         }

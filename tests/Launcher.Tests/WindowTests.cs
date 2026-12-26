@@ -142,15 +142,15 @@ namespace AliceGearAssistant.Launcher.Tests
             Click("安装");
             Until("装完", () => !model.HasNotice, 10);
             Program.Check("点一下就装好", new GameFolder(root).Ready, model.Notice);
-            Program.Check("先显示待会儿的顺序", model.Steps.Count == 12 && model.Steps.All(s => s.Status == "waiting") && model.Mood == "ready", model.Steps.Count + " " + model.Mood);
+            Program.Check("先显示待会儿的顺序", model.Steps.Count == 11 && model.Steps.All(s => s.Status == "waiting") && model.Mood == "ready", model.Steps.Count + " " + model.Mood);
             var story = model.Tasks.First(t => t.Info.Id == "story");
             story.On = true;
-            Program.Check("勾选后顺序跟着变", model.Steps.Count == 13);
+            Program.Check("勾选后顺序跟着变", model.Steps.Count == 12);
             story.On = false;
             Shot("1-待机");
             Tab("optionTab");
             Program.Check("设置页的状态", model.PluginText.Contains("最新") && model.LoaderText == "已安装");
-            Program.Check("选项默认值", model.Options.Select(o => o.On).SequenceEqual(new[] { true, true, true, true, false }) && model.StoryStages == "10");
+            Program.Check("选项默认值", model.Options.Select(o => o.On).SequenceEqual(new[] { true, true, false, true, true, true, true, false }) && model.StoryStages == "10");
             model.Options[0].On = false;
             model.StoryStages = "abc";
             model.StoryStages = "3";
@@ -169,7 +169,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Program.Check("开始后显示停止", model.IsRunning && !model.CanStart);
             Until("第二项在跑", () => model.Headline == "受取箱" && model.Subline == "第 2 步", 30);
             Program.Check("任务列表换成插件给的", model.Tasks.Any(t => t.Name == "新加的任务"));
-            Program.Check("本轮列表", model.Steps.Count == 11 && model.Steps[0].Status == "done" && model.Steps[1].Status == "running" && model.Steps[2].Status == "waiting", string.Join(",", model.Steps.Select(s => s.Status)));
+            Program.Check("本轮列表", model.Steps.Count == 10 && model.Steps[0].Status == "done" && model.Steps[1].Status == "running" && model.Steps[2].Status == "waiting", string.Join(",", model.Steps.Select(s => s.Status)));
             Program.Check("正在跑的卡片亮着", model.Mood == "run" && model.ShowGauge && model.Tasks.Single(t => t.Running).Info.Id == "inbox", model.Mood);
             Program.Check("日志看得见字", Find<TextBlock>(window).Any(t => t.IsVisible && t.Text == "[受取箱] 第 2 步"));
             Shot("3-运行中");
@@ -192,7 +192,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Open();
             Click("开始");
             Until("跑完", () => !model.IsRunning, 40);
-            Program.Check("总结写在最上面", model.Headline == "完成 8 项，2 项要你处理，1 项还没解锁", model.Headline);
+            Program.Check("总结写在最上面", model.Headline == "完成 7 项，2 项要你处理，1 项还没解锁", model.Headline);
             Program.Check("原因直接看得到", model.Steps.Any(s => s.Label == "要你处理" && s.Detail.Contains("服务条款")));
             Program.Check("定时提示", model.ScheduleHint.StartsWith("下次"), model.ScheduleHint);
             Shot("4-跑完有要处理的");
@@ -201,7 +201,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Shot("5-最小窗口");
             window.Close();
             Open();
-            Program.Check("重开后还看得到今天那一轮", model.Headline.StartsWith("完成 8 项") && model.StepsNote.EndsWith("跑完") && model.Mood == "warn", model.Headline + model.StepsNote);
+            Program.Check("重开后还看得到今天那一轮", model.Headline.StartsWith("完成 7 项") && model.StepsNote.EndsWith("跑完") && model.Mood == "warn", model.Headline + model.StepsNote);
             window.Close();
 
             // 系统消息框
@@ -213,7 +213,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Shot("6-系统消息框");
             File.WriteAllText(Path.Combine(root, "dismiss"), "");
             Until("点掉后跑完", () => !model.IsRunning, 40);
-            Program.Check("最后全部完成", model.Headline == "完成 10 项，1 项还没解锁" && model.Mood == "done" && model.StartButton == "再跑一次", model.Headline + model.Mood);
+            Program.Check("最后全部完成", model.Headline == "完成 9 项，1 项还没解锁" && model.Mood == "done" && model.StartButton == "再跑一次", model.Headline + model.Mood);
             Shot("6-全部跑完");
             window.Close();
 
