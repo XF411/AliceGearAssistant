@@ -158,6 +158,11 @@ namespace AliceGearAssistant.Launcher
         }
 
         // 文件可能是玩家保留的空占位，不能用长度推断归属。
+        // 日志和缓存会在启动时重写。备份摘要只作完整性凭据，不能授权用旧内容替换新数据。
+        static bool VolatileFile(string name) => In(loaderLeftovers, name) && !Same(name, @"BepInEx\config\BepInEx.cfg");
+        bool KeepBoth(string name) => VolatileFile(name) && Has(name + Backup)
+            && (!Has(name) || FileHash(name) != FileHash(name + Backup));
+
         IEnumerable<string> ExistingUserFiles() => loaderLeftovers.Where(Has);
 
         bool Intact(string path, byte[] data) => Has(path) && new FileInfo(At(path)).Length == data.Length && File.ReadAllBytes(At(path)).SequenceEqual(data);
@@ -356,13 +361,9 @@ namespace AliceGearAssistant.Launcher
         {
             if (recovered != null || adopting) return false;
             if (!Has(Record)) return Has(Mirror);
-            try
-            {
-                var current = ReadRecord();
-                if (!Has(Mirror)) return false;
-                if (!current.PreviousDll && Has(PluginDll + Backup)) return true;
-                return !current.SupportsPreserve && ReleaseVersion.Newer(ReadRecord(Mirror).Version, current.Version);
-            }
+            // 仅解析失败可退回副本。两份均能读取但身份冲突时，不能把分歧当成单份损坏。
+            InstallRecord current;
+            try { current = InstallRecord.Read(At(Record)); }
             catch (UserError)
             {
                 if (EmptyLegacyRecord()) return true;
@@ -370,6 +371,10 @@ namespace AliceGearAssistant.Launcher
                 ReadRecord(Mirror);
                 return true;
             }
+            if (!Has(Mirror)) return false;
+            // 旧 EXE 回写无副本格式，必须由实际装入的旧 DLL 同时证明版本。
+            return !current.SupportsPreserve && Same(GameFolder.VersionOf(At(PluginDll)), current.Version)
+                && ReleaseVersion.Newer(ReadRecord(Mirror).Version, current.Version);
         }
 
         string FileHash(string file) => Has(file) ? Fingerprint(File.ReadAllBytes(At(file))) : "-";
@@ -498,7 +503,8 @@ namespace AliceGearAssistant.Launcher
                 if (!known)
                 {
                     // 旧汉化保护副本原为逐字节复制，接管前已变化时不能判断哪份才是玩家原件。
-                    if (In(loaderLeftovers, name) && (!Has(name) || FileHash(name) != actual)) throw InvalidBackup(name);
+                    if (In(loaderLeftovers, name) && !VolatileFile(name) && (!Has(name) || FileHash(name) != actual))
+                        throw new UserError("旧版汉化没有留下备份的校验值，下面这个文件和备份内容不同，助手分不清哪份是原件，所以没有改动任何文件。请把两份都复制到游戏目录以外，按更新说明核对后再试：" + name);
                     if (Same(name, Config))
                     {
                         if (!Filled(path)) throw InvalidBackup(name);
@@ -603,12 +609,15 @@ namespace AliceGearAssistant.Launcher
             var whole = In(record.Loader, Core);
             var handOver = Has(ZhDll) && Has(ZhRecord);
             BindOriginals(record, handOver ? InstallRecord.Read(At(ZhRecord), zh: true) : null);
+            var retainedBackups = record.Backup.Concat(record.LegacyBackup).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(KeepBoth).ToList();
+            var archived = new List<string>();
             var others = handOver || ExternalFiles().Any(f => !In(record.ExistingPlugins, PluginStamp(f)));
             var delete = new List<string>();
             // 运行记录
             if (!record.PreviousDll && Directory.Exists(At(Runtime))) delete.AddRange(Directory.EnumerateFiles(At(Runtime), "*", SearchOption.AllDirectories).Select(f => f.Substring(root.Length + 1)));
             if (!others) delete.AddRange(record.Loader.Where(f => !In(record.Backup, f)));
-            if (!others && !whole && record.CreatedLog && !Filled(Log) && !In(record.Preserve, Log)) delete.Add(Log);
+            if (!others && !whole && record.CreatedLog && !Filled(Log) && !In(record.Preserve, Log) && !In(retainedBackups, Log)) delete.Add(Log);
             if (!others && whole && record.SupportsPreserve)
                 delete.AddRange(loaderLeftovers.Where(f => !In(record.Preserve, f) && !In(record.Backup, f)));
             // 这两个最后删：中途出错还认得出装过，能再卸一次
@@ -622,7 +631,7 @@ namespace AliceGearAssistant.Launcher
                 // 同时还原由助手临时启用的玩家配置。
                 var restore = handOver ? new List<string>() : record.Backup.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 if (record.PreviousDll) restore.Add(PluginDll);
-                restore.RemoveAll(restored.Contains);
+                restore.RemoveAll(f => restored.Contains(f) || In(retainedBackups, f));
                 if (handOver && record.Backup.Any(restored.Contains)) throw Unclear();
                 foreach (var b in restore)
                     if (!Has(b + Backup)) throw new UserError("找不到原件备份，未卸载：" + b + Backup);
@@ -640,7 +649,7 @@ namespace AliceGearAssistant.Launcher
                         new KeyValuePair<string, byte[]>(Mirror, saved),
                     });
                 }
-                if (handOver) HandOver(record);
+                if (handOver) HandOver(record, retainedBackups, archived);
                 foreach (var f in delete.Distinct(StringComparer.OrdinalIgnoreCase).Where(Inside))
                 {
                     if (Same(f, PluginDll))
@@ -670,6 +679,10 @@ namespace AliceGearAssistant.Launcher
             if (others && !handOver && record.Backup.Any(f => Same(f, Config) || Same(f, Proxy)))
                 result += "。已还原原有启动配置，其他插件可能需要重新启用或修复引导";
             if (retained.Count > 0) result += "。保留文件 " + string.Join("、", retained);
+            if (retainedBackups.Count > 0)
+                result += "。保留备份 " + string.Join("、", retainedBackups.Select(f => f + Backup));
+            if (archived.Count > 0)
+                result += "。汉化卸载时可能还原旧备份，已另存当前文件 " + string.Join("、", archived);
             if (Has(Core)) return result + (others ? "。还有别的插件在用 BepInEx，已保留引导"
                 : record.LegacyLoader.Count != 0 ? "。原汉化引导已变化，已保留，请检查原引导和备份"
                 : "。BepInEx 不是本程序装的，已保留原有引导");
@@ -677,7 +690,7 @@ namespace AliceGearAssistant.Launcher
         }
 
         /// <summary>引导可能从一开始就是汉化装的。即使助手没装引导，也要移交它见过的原件。</summary>
-        void HandOver(InstallRecord record)
+        void HandOver(InstallRecord record, List<string> retainedBackups, List<string> archived)
         {
             var zh = InstallRecord.Read(At(ZhRecord), zh: true);
             BindOriginals(record, zh);
@@ -742,6 +755,16 @@ namespace AliceGearAssistant.Launcher
                         File.ReadAllBytes(At(f)).Take((int)new FileInfo(At(part)).Length))))
                     throw new UserError("已存在同名备份，未覆盖：" + f + Backup + ".aga-part");
             }
+            // 旧汉化卸载会直接换回 Backup。额外保留当前内容，按摘要去重，不覆盖任何同名文件。
+            var snapshots = new Dictionary<string, string>();
+            foreach (var f in retainedBackups.Where(Has))
+            {
+                if (!In(zh.Backup, f)) throw Unclear();
+                var target = f + ".aga-saved-" + FileHash(f);
+                archived.Add(target);
+                if (!Has(target)) snapshots.Add(f, target);
+                else if (FileHash(target) != FileHash(f)) throw Unclear();
+            }
             var made = new List<string>();
             var staging = new List<string>();
             var mirrorCommitted = false;
@@ -761,6 +784,12 @@ namespace AliceGearAssistant.Launcher
                         made.Add(pending);
                     }
                     finally { Try(() => File.Delete(temp)); }
+                }
+                foreach (var pair in snapshots)
+                {
+                    File.Copy(At(pair.Key), At(pair.Value), false);
+                    made.Add(pair.Value);
+                    if (pair.Value != pair.Key + ".aga-saved-" + FileHash(pair.Value)) throw Unclear();
                 }
                 foreach (var f in copies)
                 {
@@ -854,17 +883,27 @@ namespace AliceGearAssistant.Launcher
             // 只接受本工具随包分发的路径。绝不能让清单里的任意游戏文件成为卸载目标。
             if (record.Plugin.Count != 1 || !Same(record.Plugin[0], PluginDll)
                 || record.Loader.Any(f => !LoaderFiles.ContainsKey(f))
+                || record.LegacyLoader.Any(f => !LoaderFiles.ContainsKey(f))
                 || record.LegacyBackup.Any(f => !LoaderFiles.ContainsKey(f) && !In(loaderLeftovers, f))
                 || record.Preserve.Any(f => !In(loaderLeftovers, f))
                 || record.Backup.Any(f => !LoaderFiles.ContainsKey(f) && !In(loaderLeftovers, f)))
                 throw new UserError("助手安装记录包含无法确认的文件，未覆盖或删除。请核对 installed.json");
             if (path == Record && Has(Mirror) && !Has(Journal))
             {
-                // Z2 向助手交接时可能只更新主记录的 Loader。保留其归属变更，同时不得丢掉任一侧保护项。
                 var mirror = ReadRecord(Mirror);
+                if (!record.SameOwnership(mirror))
+                {
+                    // 汉化 beta.2 仅更新主清单。新增项必须恰好等于先前两份清单共同见证的移交。
+                    // 仍从原归属出发，让 LegacyOwner 检查实际文件，不能靠主清单新增删除权。
+                    // 若汉化已重装，也不能绕过它当前持有的清单。LegacyOwner 会排除它仍持有的项目。
+                    if (!record.SameOwnership(mirror, transferred: true))
+                        throw new UserError("助手的安装记录和它的副本对不上，没有改动任何文件。请保留现场，把同一次安装的记录和副本放回去再试。");
+                    record.Loader.Clear();
+                    record.Loader.AddRange(mirror.Loader);
+                    record.Backup.Clear();
+                    record.Backup.AddRange(mirror.Backup);
+                }
                 record.Preserve.AddRange(mirror.Preserve.Where(f => !In(record.Preserve, f)));
-                foreach (var name in mirror.Backup.Concat(mirror.LegacyBackup))
-                    if (!In(record.LegacyBackup, name) && !In(record.Backup, name)) throw Unclear();
             }
             return record;
         }

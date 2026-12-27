@@ -80,6 +80,24 @@ namespace AliceGearAssistant.Launcher
             }
         }
 
+        // 清单字段按用途比较。保护项由调用方取并集，其他影响删除、覆盖及还原的证据必须一致。
+        public bool SameOwnership(InstallRecord other, bool transferred = false)
+        {
+            bool Equal(IEnumerable<string> a, IEnumerable<string> b) =>
+                new HashSet<string>(a, StringComparer.OrdinalIgnoreCase).SetEquals(b);
+
+            return Version == other.Version && SupportsPreserve == other.SupportsPreserve
+                && PreviousDll == other.PreviousDll && PreviousHash == other.PreviousHash
+                && CreatedLog == other.CreatedLog && Restoring == other.Restoring
+                && Equal(ExistingPlugins, other.ExistingPlugins)
+                && Equal(LegacyLoader, other.LegacyLoader) && Equal(LegacyBackup, other.LegacyBackup)
+                && Equal(Loader, transferred ? other.Loader.Concat(other.LegacyLoader) : other.Loader)
+                && Equal(Backup, transferred ? other.Backup.Concat(other.LegacyBackup) : other.Backup)
+                && OriginalHashes.Count == other.OriginalHashes.Count
+                && OriginalHashes.All(p => other.OriginalHashes.TryGetValue(p.Key, out var value)
+                    && string.Equals(p.Value, value, StringComparison.OrdinalIgnoreCase));
+        }
+
         public string ToJson()
         {
             data[Key("version")] = Version;

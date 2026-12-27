@@ -19,6 +19,7 @@ HISTORY = {
     # 首轮仅本地送审的真实包，未发布。也必须验证其恢复清单迁移。
     "AliceGearAssistant-0.1.0-beta.4.zip": "659131764afb1f78cefb6f2c1c3cd43c054da644ad211956a850aa173a106a78",
     "AliceGearAssistant-0.1.0-beta.5.zip": "f352c92a57e88fbe71f44ae2fe34c613d6e2ea7a106c781b108df878e2531292",
+    "AliceGearAssistant-0.1.0-beta.6.zip": "8ee53f1b37e39f54dacbb3a3fe0470f313fba561cb1e00e6fc21f561f0bdb4db",
     "AliceGear-zhCN-0.1.0-beta.1.zip": "9c9397b387d98388d8fffb3e5e445ddb0ce570036acf84e06dd6e83526898c55",
     "AliceGear-zhCN-0.1.0-beta.2.zip": "266046a24a3ff26b4d5cf42de12c3a3f42e57fb6b0a285bdaf3e2f94ff8ada13",
 }
@@ -78,7 +79,7 @@ def validate_history(hist, version, previous=None):
 
 def released_versions(history, explicit=None):
     # 内部送审而未发布的真实 ZIP 仍做逐包升级，不挤掉玩家实际拿到的正式前版。
-    local = {"A0.1.0-beta.4", "A0.1.0-beta.5"}
+    local = {"A0.1.0-beta.4", "A0.1.0-beta.5", "A0.1.0-beta.6"}
     published = [k for k in history if k not in local]
     latest = "A"+explicit if explicit else published[-1]
     require(latest in published, "缺少指定的实际上一发行版，或误用了内部候选")
@@ -180,7 +181,8 @@ class Matrix:
                   "local": {str(f): h for f, h in tree(self.local).items()},
                   "directories": sorted(str(d.relative_to(self.g)) for d in self.g.rglob("*") if d.is_dir()),
                   "localDirs": sorted(str(d.relative_to(self.local)) for d in self.local.rglob("*") if d.is_dir())}
-        for name, path in (("assistant", RECORD), ("zh", Z / "installed.json")):
+        for name, path in (("assistant", RECORD), ("mirror", MIRROR), ("zh", Z / "installed.json"),
+                           ("zhMirror", Z / "installed.json.recovery")):
             if (self.g / path).exists():
                 try:
                     result[name] = read(self.g / path)
@@ -925,6 +927,163 @@ class Matrix:
         self.run("new","uninstall")
         self.cleared()
 
+    def record_conflicts(self):
+        def reject():
+            for action in ("check", "install", "uninstall"):
+                self.run("new", action, 4)
+
+        self.fresh("获取同版真实新装清单与真实旧 DLL")
+        self.run("A0.1.0-beta.3")
+        previous = (self.g / DLL).read_bytes()
+        self.run("A0.1.0-beta.3", "uninstall")
+        self.run("new")
+        fresh = (self.g / RECORD).read_bytes()
+        require(len(read(self.g / RECORD)["loader"]) == 22, "缺少整套新装样本")
+        self.run("new", "uninstall")
+        self.cleared()
+
+        for bad in (RECORD, MIRROR):
+            self.fresh("真实 5.4.21 仅错放新装的 " + bad.name)
+            with zipfile.ZipFile(self.old_loaders["x64"]) as z:
+                for name in z.namelist():
+                    if not name.endswith("/"):
+                        put(self.g / name, z.read(name))
+            self.original = tree(self.g)
+            self.run("new")
+            require(not read(self.g / RECORD)["loader"], "误领玩家已安装的引导")
+            original = (self.g / bad).read_bytes()
+            put(self.g / bad, fresh)
+            reject()
+            put(self.g / bad, original)
+            self.run("new", "check")
+            self.run("new")
+            self.run("new", "uninstall")
+            self.cleared()
+
+            self.fresh("手装旧 DLL 截空备份且只改 " + bad.name + " 的摘要")
+            put(self.g / DLL, previous)
+            before = tree(self.g)
+            self.run("new")
+            original = (self.g / bad).read_bytes()
+            bak = Path(str(self.g / DLL) + ".zhcn-backup")
+            put(bak, b"")
+            doc = read(self.g / bad)
+            doc["previousHash"] = digest(bak).upper()
+            put(self.g / bad, json.dumps(doc))
+            reject()
+            put(bak, previous)
+            reject()
+            put(self.g / bad, original)
+            self.run("new")
+            self.run("new", "check")
+            self.run("new", "uninstall")
+            require(tree(self.g) == before, "旧 DLL 无法恢复")
+
+        z2 = "Z0.1.0-beta.2"
+        for first in ("new", z2):
+            self.fresh("旧汉化只更新主清单后再次装回，仍按双方归属移交，先卸 " + first)
+            self.run(z2)
+            self.run("new")
+            self.run(z2, "uninstall")
+            require(read(self.g / RECORD)["loader"] and not read(self.g / MIRROR)["loader"], "没有形成真实单向移交")
+            self.run(z2)
+            self.run("new", "check")
+            self.run("new")
+            self.run(first, "uninstall")
+            self.run(z2 if first == "new" else "new", "uninstall")
+            self.cleared()
+
+        self.fresh("逐项核对原件身份、旧归属、恢复阶段、插件和版本")
+        self.run("new")
+        original = (self.g / RECORD).read_bytes()
+        for key, value in (
+            ("legacyZhLoader", [str(PROXY)]), ("legacyZhBackup", [str(INI)]),
+            ("loader", []), ("backup", [str(INI)]), ("originalHashes", {str(INI): "F"*64}),
+            ("previousDll", True), ("createdLog", False), ("existingPlugins", ["late.dll"]),
+            ("restoring", True), ("version", "0.1.0-beta.3"), ("preserve", None)):
+            doc = read(self.g / RECORD)
+            if key == "createdLog":
+                value = not doc.get(key, False)
+            if value is None:
+                del doc[key]
+            else:
+                doc[key] = value
+            put(self.g / RECORD, json.dumps(doc))
+            reject()
+            put(self.g / RECORD, original)
+        self.run("new", "uninstall")
+        self.cleared()
+
+        for key in ("Z0.1.0-beta.1", "Z0.1.0-beta.2"):
+            self.fresh(key+" 旧交接后配置内容变化，两份另存，核对原件再恢复")
+            cfg = Path("BepInEx/config/BepInEx.cfg")
+            put(self.g / cfg, "交接前配置")
+            before = tree(self.g)
+            self.run(key)
+            self.run("new")
+            self.run("new", "uninstall")
+            backup = Path(str(self.g / cfg)+".zhcn-backup")
+            require(digest(backup) == before[cfg], "旧交接没有留下原件")
+            put(self.g / cfg, "游戏运行后配置")
+            latest = digest(self.g / cfg)
+            message = self.run("new", "install", 4)
+            require(str(cfg) in message, "未指明差异文件")
+            # 仅有外部校验依据时才可手动选回原件。保留新配置和旧备份各一份。
+            saved = self.base / "目录外另存"
+            saved.mkdir()
+            shutil.copyfile(self.g / cfg, saved / "当前")
+            shutil.copyfile(backup, saved / "原件")
+            require(digest(saved / "原件") == before[cfg], "原件证据不足")
+            shutil.copyfile(saved / "原件", self.g / cfg)
+            self.run("new")
+            self.run(key, "uninstall")
+            self.run("new", "uninstall")
+            require(tree(self.g) == before and digest(saved / "当前") == latest, "配置两份未保全")
+            self.write(f"{self.scenarios:02d}/outside", {f.name:digest(f) for f in saved.iterdir()})
+
+            runtime = [LOG, Path("BepInEx/cache/chainloader_typeloader.dat"),
+                       Path("BepInEx/cache/harmony_interop_cache.dat")]
+            for managed in (False, True):
+                for first in (key, "new"):
+                    self.fresh(f"{key} 游戏改写日志缓存，旧备份 {managed} 先卸 {first}")
+                    self.run(key)
+                    for f in runtime:
+                        put(self.g / f, "运行前 "+str(f))
+                    prior = {f:digest(self.g / f) for f in runtime}
+                    self.run("new")
+                    if managed:
+                        self.run("new", "uninstall")
+                    for f in runtime:
+                        put(self.g / f, "游戏启动后 "+str(f))
+                    latest = {f:digest(self.g / f) for f in runtime}
+                    if managed:
+                        self.run("new")
+                        self.run("new", "check")
+                        self.run("new")
+                    expected = self.original | latest
+                    if managed and first == "new":
+                        saved = {Path(str(f)+".aga-saved-"+h.upper()):h for f,h in latest.items()}
+                        expected = self.original | prior | saved
+                        collision = self.g / next(iter(saved))
+                        put(collision, "保留异名占位")
+                        self.run("new", "uninstall", 4)
+                        collision.unlink()
+                        # 中断重试，已经成功复制的一份不能被重复改写。
+                        shutil.copyfile(self.g / LOG, collision)
+                    elif managed:
+                        saved = {Path(str(f)+".zhcn-backup"):h for f,h in prior.items()}
+                        expected.update(saved)
+                    else:
+                        saved = {}
+                    second = key if first == "new" else "new"
+                    out = self.run(first, "uninstall") + self.run(second, "uninstall")
+                    require(all(str(f) in out for f in [*runtime, *saved]), "未列明运行文件和保留路径")
+                    require(tree(self.g) == expected, "运行文件或旧备份丢失")
+                    self.write(f"{self.scenarios:02d}/retained-data", {
+                        "latest": {str(f):h for f,h in latest.items()},
+                        "prior": {str(f):h for f,h in prior.items()},
+                        "expected": {str(f):h for f,h in expected.items()}})
+
     def combined_failures(self):
         files = [Path("BepInEx") / name for name in ("config/BepInEx.cfg", "LogOutput.log",
                  "cache/chainloader_typeloader.dat", "cache/harmony_interop_cache.dat")]
@@ -1372,6 +1531,9 @@ class Matrix:
         put(self.g / (path + ".zhcn-backup"), "原配置")
         before[Path(path)] = hashlib.sha256("原配置".encode()).hexdigest()
         doc["originalHashes"][path] = before[Path(path)].upper()
+        # 两份都登记了同一条归属，仅路径的形式和重复次数不同。
+        mirror = dict(doc, backup=[str(INI), str(Path(path))])
+        put(self.g / MIRROR, json.dumps(mirror))
         put(self.g / RECORD, json.dumps(doc))
         self.run("new", "uninstall")
         require(tree(self.g) == before, "重复备份没有还原")
@@ -1455,6 +1617,7 @@ def main():
         matrix.concurrency()
         matrix.original_hashes()
         matrix.combined_failures()
+        matrix.record_conflicts()
         matrix.finish()
         matrix.write("result", dict(groups=matrix.scenarios, commands=matrix.count, refusalsUnchanged=matrix.refusals, dlls=matrix.components))
         print(f"通过 {matrix.scenarios} 组，真实安装器命令 {matrix.count} 次")
