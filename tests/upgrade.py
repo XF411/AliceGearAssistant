@@ -400,9 +400,17 @@ class Matrix:
                             require(tree(other) == keep, "单方升级改动了另一方文件")
                         for key in remove:
                             self.run(key, "check")
-                        self.run(remove[0], "uninstall")
-                        self.run(remove[1], "check")
-                        self.run(remove[1], "uninstall")
+                        first, last = remove
+                        if first == "Znew" and last == old and read(self.g / Z / "installed.json").get("Preserve"):
+                            # A3 不理解 preserve，汉化必须先提示更新助手。拒绝必须完全不写盘。
+                            reason = self.run(first, "uninstall", 1)
+                            require("更新助手" in reason, "拒绝原因与旧助手保护无关")
+                            self.run("new")
+                            self.run("new", "check")
+                            last = "new"
+                        self.run(first, "uninstall")
+                        self.run(last, "check")
+                        self.run(last, "uninstall")
                         self.cleared()
 
         for pair in (["new", z2], [z2, "new"]):
@@ -814,11 +822,19 @@ class Matrix:
                     put(self.g / path, "运行后 " + str(path))
                 observed = {f:digest(self.g / f) for f in files}
                 self.run(initial[1])
-                for key in remove:
-                    self.run(key, "uninstall")
-                if initial[0] != "new":
-                    self.original.update(observed)
-                self.cleared()
+                # 在两次安装之间显式写入四份非空数据。新版后装者必须保护这批已存在的数据。
+                # 这里直接对照独立的预置字节与提示，不修改初始基线，也不使用历史空日志例外。
+                if initial[1] == "Znew":
+                    require(set(map(str, files)) <= set(read(self.g / Z / "installed.json")["Preserve"]),
+                            "新汉化漏记安装前的四份文件")
+                last = [self.run(key, "uninstall") for key in remove][-1]
+                if initial[0] != "new" or self.zh == "Znew":
+                    require(tree(self.g) == self.original | observed, "后装者应逐字节保留四份既有数据，不能多留其他文件")
+                    if remove[-1] in ("new", "Znew"):
+                        require(all(str(f) in last for f in files), "未说明实际保留的配置、日志和缓存")
+                    self.write(f"{self.scenarios:02d}/previous-data", {str(f):h for f,h in observed.items()})
+                else:
+                    require(tree(self.g) == self.original, "旧汉化不具备保护字段，助手自有运行文件未清理")
 
     def concurrency(self):
         import ctypes

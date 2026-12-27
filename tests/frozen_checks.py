@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -28,7 +29,9 @@ def main():
             if sha(work/entry) != expected:
                 raise RuntimeError("隔离入口不匹配")
             cmd = ["powershell.exe","-NoProfile","-ExecutionPolicy","Bypass","-File",work/entry,"-VerifyOnly",*options]
-            result = subprocess.run(cmd,cwd=tmp,capture_output=True,timeout=45,creationflags=subprocess.CREATE_NO_WINDOW)
+            # 不把 PowerShell 7 私有模块路径传给子进程 Windows PowerShell 5.1。
+            env = {k:v for k,v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+            result = subprocess.run(cmd,cwd=tmp,capture_output=True,timeout=45,env=env,creationflags=subprocess.CREATE_NO_WINDOW)
             if (result.returncode == 0) != ok:
                 raise RuntimeError(label+" 与预期不符 "+repr(result.stderr[:400]))
             print(label,result.returncode,flush=True)

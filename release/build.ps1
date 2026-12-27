@@ -58,6 +58,10 @@ $expected = (Get-FileHash $pending -Algorithm SHA256).Hash
 python.exe @testArgs
 if ($LASTEXITCODE -ne 0) { throw '冻结失败' }
 $entry = Join-Path $sealed "联合复核.ps1"
+$entryHash = (Get-FileHash -LiteralPath $entry -Algorithm SHA256).Hash
+python.exe -I -B -S -X utf8 "$root\tests\frozen_checks.py" $sealed $entryHash "${evidence}-input-checks.json"
+if ($LASTEXITCODE -ne 0) { throw '冻结入口正反向核验失败' }
+if ((Get-FileHash -LiteralPath $entry -Algorithm SHA256).Hash -ne $entryHash) { throw '冻结入口被替换' }
 if ($ZhCandidate) {
     if (!$ZhSha256) { throw '请同时传入已核验的汉化候选 SHA256' }
     & $entry -ZhCandidate $ZhCandidate -Sha256 $ZhSha256 -Evidence $evidence
