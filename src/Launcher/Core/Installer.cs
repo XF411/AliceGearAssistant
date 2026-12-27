@@ -11,9 +11,6 @@ using System.Text.RegularExpressions;
 
 namespace AliceGearAssistant.Launcher
 {
-    /// <summary>没有写入权限，要用管理员身份重来。</summary>
-    public sealed class NeedAdmin : Exception { }
-
     public enum LoaderState
     {
         /// <summary>没装 BepInEx。</summary>
@@ -34,7 +31,9 @@ namespace AliceGearAssistant.Launcher
     public sealed class Installer
     {
         const string PluginDir = @"BepInEx\plugins\AliceGearAssistant", PluginDll = PluginDir + @"\AliceGearAssistant.dll", Runtime = PluginDir + @"\runtime", Record = PluginDir + @"\installed.json", Core = @"BepInEx\core\BepInEx.dll";
+        const string ZhRecord = @"BepInEx\plugins\AliceGearZhCN\installed.json", ZhDll = @"BepInEx\plugins\AliceGearZhCN\AliceGearZhCN.dll";
         const string Proxy = "winhttp.dll", Config = "doorstop_config.ini", Log = @"BepInEx\LogOutput.log";
+        const string Mirror = Record + ".recovery";
         const string Fresh = ".zhcn-new", Old = ".zhcn-old", Backup = ".zhcn-backup";
         const string AntiVirus = "文件刚写好就不见了，多半是被杀毒软件删了。请把游戏文件夹加进杀毒软件的信任区，再装一次";
         // 缺一个 BepInEx 就起不来
@@ -47,6 +46,7 @@ namespace AliceGearAssistant.Launcher
         public static string Version { get; } = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion.Split('+')[0];
 
         readonly string root;
+        bool adopting;
 
         public Installer(string root)
         {
@@ -68,8 +68,25 @@ namespace AliceGearAssistant.Launcher
 
         public LoaderState Loader(out string problem)
         {
+            try { return Inspect(out problem); }
+            catch (UserError e) { problem = e.Message; return LoaderState.Conflict; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                problem = "安装目录被占用或无法读取，请关闭占用程序后重试：" + e.Message;
+                return LoaderState.Conflict;
+            }
+        }
+
+        LoaderState Inspect(out string problem)
+        {
             problem = null;
+            if (NeedsRecovery()) return LoaderState.Broken;
             var record = ReadRecord();
+            CheckVersion(record);
+            if (Has(PluginDll) && !Has(Record) || Has(Record) && !Has(Mirror) && record.SupportsPreserve || record.PreviousDll && !Has(PluginDll + Backup)
+                || record.Backup.Any(f => !Has(f + Backup))) return LoaderState.Broken;
+            if (Has(Record + Old) || Has(Record + Fresh) || Has(PluginDll + Old) || Has(PluginDll + Fresh))
+                return LoaderState.Broken;
             if (Has(@"BepInEx\core\BepInEx.Core.dll")) { problem = "游戏里装着 BepInEx 6，插件要用 BepInEx 5，两个不能同时装。请先卸掉 BepInEx 6"; return LoaderState.Conflict; }
             if (Filled(Proxy) && !In(record.Loader, Proxy) && !Is64Bit(At(Proxy))) { problem = "游戏目录里的 winhttp.dll 是 32 位的，和游戏对不上。请先删掉它"; return LoaderState.Conflict; }
             var config = Filled(Config) ? File.ReadAllText(At(Config)) : "";
@@ -82,11 +99,54 @@ namespace AliceGearAssistant.Launcher
             }
             if (record.Loader.Count == 0 && !Has(Core) && !Has(Proxy) && !Has(Config)) return LoaderState.None;
             // 自己装的逐个核对内容；玩家自己的只看缺不缺
-            var ours = LoaderFiles.Where(f => In(record.Loader, f.Key) && !Same(f.Key, Config)).All(f => record.Version == Version ? Intact(f.Key, f.Value) : Filled(f.Key));
+            foreach (var file in essentials.Where(f => Filled(f) && !In(record.Loader, f)))
+            {
+                try
+                {
+                    var assembly = AssemblyName.GetAssemblyName(At(file));
+                    if (Same(file, Core) && (assembly.Name != "BepInEx" || assembly.Version.Major != 5))
+                    {
+                        problem = "现有引导不是兼容的 BepInEx 5，已保留原文件";
+                        return LoaderState.Conflict;
+                    }
+                }
+                catch (Exception e) when (e is BadImageFormatException || e is FileLoadException)
+                {
+                    problem = "已有引导文件损坏，助手不拥有此文件，请先修复原引导：" + file;
+                    return LoaderState.Conflict;
+                }
+            }
+            var ours = LoaderFiles.Where(f => In(record.Loader, f.Key) && !Same(f.Key, Config)).All(f => Intact(f.Key, f.Value));
+            if (config.Length > 0 && !HasEnableSwitch(config))
+            {
+                problem = "无法识别 doorstop_config.ini，已保留原件，请恢复正常的 BepInEx 5 配置后重试";
+                return LoaderState.Conflict;
+            }
+            if (Intact(Proxy, LoaderFiles[Proxy]) && !ModernTarget(config)) return LoaderState.Broken;
             return ours && essentials.All(Filled) && Filled(Proxy) && config != "" && !IsDisabled(config) ? LoaderState.Good : LoaderState.Broken;
         }
 
+        static string Fingerprint(byte[] data)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "");
+        }
+
+        // 文件可能是玩家保留的空占位，不能用长度推断归属。
+        IEnumerable<string> ExistingUserFiles() => loaderLeftovers.Where(Has);
+
+        static bool ModernTarget(string config)
+        {
+            var section = Regex.Match(config, @"^[ \t]*\[General\][ \t]*\r?\n(?<body>.*?)(?=^[ \t]*\[|\z)",
+                RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            return section.Success && Regex.IsMatch(section.Groups["body"].Value,
+                @"^[ \t]*target_assembly[ \t]*=[ \t]*""?BepInEx[\\/]core[\\/]BepInEx\.Preloader\.dll""?[ \t\r]*$",
+                RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        }
+
         bool Intact(string path, byte[] data) => Has(path) && new FileInfo(At(path)).Length == data.Length && File.ReadAllBytes(At(path)).SequenceEqual(data);
+
+        static bool HasEnableSwitch(string config) => Regex.IsMatch(config, @"^[ \t]*enabled[ \t]*=[ \t]*(true|false)\b", RegexOptions.Multiline | RegexOptions.IgnoreCase);
 
         static bool IsDisabled(string config) => Regex.IsMatch(config, @"^[ \t]*enabled[ \t]*=[ \t]*false", RegexOptions.Multiline | RegexOptions.IgnoreCase);
 
@@ -109,50 +169,84 @@ namespace AliceGearAssistant.Launcher
         public void Install(bool share = false)
         {
             NotRunning();
-            Recover();
+            Recover(installing: true);
             var state = Loader(out var problem);
             if (state == LoaderState.Conflict) throw new UserError(problem);
             var record = ReadRecord();
+            LegacyOwner(record);
+            var shared = Has(ZhRecord) && Has(ZhDll) ? InstallRecord.Read(At(ZhRecord), zh: true) : null;
+            var partner = shared?.Loader ?? new List<string>();
             var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
 
             void Put(string path, byte[] data, bool mine = true)
             {
                 // 要换掉玩家自己的文件，先留一份
-                if (Filled(path) && !In(record.Loader, path) && !In(record.Backup, path))
+                if (Has(path) && !In(record.Loader, path) && !In(record.Backup, path) && !In(partner, path))
                 {
+                    if (Has(path + Backup)) throw new UserError("已存在原件备份，未覆盖：" + path + Backup);
                     files[path + Backup] = File.ReadAllBytes(At(path));
                     record.Backup.Add(path);
+                    record.OriginalHashes[path] = Fingerprint(files[path + Backup]);
                 }
                 files[path] = data;
-                if (mine && !In(record.Loader, path)) record.Loader.Add(path);
+                if (mine && !In(partner, path) && !In(record.Loader, path)) record.Loader.Add(path);
             }
 
-            var whole = !Has(Core) && record.Loader.Count == 0;      // 整套都由我们装
-            // winhttp.dll 和它的配置要配套，新旧版写法不同，缺一个就两个都换
-            var pair = !Filled(Proxy) || !Filled(Config);
+            // 没有核心 DLL 不代表原有设置、缓存和日志也都属于本次安装。
+            // 旧清单没有 preserve，首次迁移时无法区分更早的配置与旧版生成的日志，先保留。
+            if (!record.SupportsPreserve) record.Preserve.AddRange(ExistingUserFiles());
+            if (!Has(Record) || adopting)
+            {
+                record.ExistingPlugins.AddRange(ExternalFiles().Select(PluginStamp));
+                // 新装→移交→重装：只有上次交接亲自创建的空日志、文件身份仍匹配时才交回归属。
+                if (!string.IsNullOrEmpty(shared?.AssistantLogStamp) && Has(Log) && !Filled(Log)
+                    && shared.AssistantLogStamp == File.GetCreationTimeUtc(At(Log)).Ticks.ToString())
+                {
+                    record.Preserve.RemoveAll(f => Same(f, Log));
+                    record.CreatedLog = true;
+                }
+            }
+            var whole = !Has(Core) && record.Loader.Count == 0 && partner.Count == 0;      // 整套都由我们装
+            // 已有可用配置或代理时只补缺失的一方，保留玩家设置。
             foreach (var f in LoaderFiles)
             {
                 var path = f.Key;
                 if (In(record.Loader, path)) { if (Same(path, Config) ? !Filled(path) : !Intact(path, f.Value)) Put(path, f.Value); }
-                else if (Same(path, Proxy) || Same(path, Config)) { if (pair) Put(path, f.Value); }
+                else if (Same(path, Proxy) || Same(path, Config)) { if (!Filled(path)) Put(path, f.Value); }
                 else if (!Filled(path) && (whole || In(essentials, path))) Put(path, f.Value);
             }
             if (!files.ContainsKey(Config))
             {
                 var config = File.ReadAllText(At(Config));
-                if (IsDisabled(config)) Put(Config, new UTF8Encoding(false).GetBytes(Regex.Replace(config, @"^([ \t]*enabled[ \t]*=[ \t]*)false", "$1true", RegexOptions.Multiline | RegexOptions.IgnoreCase)), In(record.Loader, Config));
+                if ((files.ContainsKey(Proxy) || Intact(Proxy, LoaderFiles[Proxy])) && !ModernTarget(config))
+                    Put(Config, LoaderFiles[Config], In(record.Loader, Config));
+                else if (IsDisabled(config)) Put(Config, new UTF8Encoding(false).GetBytes(Regex.Replace(config, @"^([ \t]*enabled[ \t]*=[ \t]*)false", "$1true", RegexOptions.Multiline | RegexOptions.IgnoreCase)), In(record.Loader, Config));
+            }
+            if ((!Has(Record) || adopting) && Has(PluginDll))
+            {
+                if (Has(PluginDll + Backup)) throw new UserError("已存在旧插件备份，未覆盖：" + PluginDll + Backup);
+                files[PluginDll + Backup] = File.ReadAllBytes(At(PluginDll));
+                record.PreviousDll = true;
+                record.PreviousHash = Fingerprint(files[PluginDll + Backup]);
             }
             files[PluginDll] = GameFolder.BundledPlugin;
             record.Version = Version;
-            record.Plugin = new List<string> { PluginDll };
+            record.Plugin.Clear();
+            record.Plugin.Add(PluginDll);
 
             // 记录第一个换上去：装到一半断电，也知道哪些是自己的
-            var order = new List<KeyValuePair<string, byte[]>> { new KeyValuePair<string, byte[]>(Record, new UTF8Encoding(false).GetBytes(record.ToJson())) };
+            if (share && !Has(Log)) record.CreatedLog = true;
+            var manifest = new UTF8Encoding(false).GetBytes(record.ToJson());
+            var order = new List<KeyValuePair<string, byte[]>>
+            {
+                new KeyValuePair<string, byte[]>(Record, manifest),
+                new KeyValuePair<string, byte[]>(Mirror, manifest),
+            };
             order.AddRange(files.OrderBy(f => f.Key.EndsWith(Backup) ? 0 : 1));
-            Guard(() => { Write(order); if (share) Share(); }, "安装");
+            Guard(() => { Write(order); adopting = false; if (share) Share(); }, "安装");
             // 杀毒软件常在写完后把 winhttp.dll 删掉
             System.Threading.Thread.Sleep(300);
-            if (order.Any(f => !Has(f.Key) || new FileInfo(At(f.Key)).Length != f.Value.Length)) throw new UserError(AntiVirus);
+            if (order.Any(f => !Intact(f.Key, f.Value))) throw new UserError(AntiVirus);
         }
 
         /// <summary>先全部写成临时文件，再一起换上去。中途出错就还原。</summary>
@@ -177,7 +271,7 @@ namespace AliceGearAssistant.Launcher
             }
             catch
             {
-                foreach (var f in swapped)
+                foreach (var f in swapped.AsEnumerable().Reverse())
                     Try(() => { if (Has(f + Old)) { Delete(f); File.Move(At(f) + Old, At(f)); } else if (!Has(f + Fresh)) Delete(f); });
                 foreach (var f in files) Try(() => Delete(f.Key + Fresh));
                 foreach (var d in made.Distinct().OrderByDescending(d => d.Length)) Try(() => Directory.Delete(d));
@@ -187,14 +281,100 @@ namespace AliceGearAssistant.Launcher
         }
 
         /// <summary>上次装到一半被打断（断电、强行结束）：换下来还没换上的放回去，临时文件清掉。</summary>
-        void Recover()
+        // 不凭文件名认领未知的引导。旧版没有副本时，仅把空记录及明显截断的空对象视作手装。
+        bool EmptyLegacyRecord()
         {
-            var paths = LoaderFiles.Keys.Concat(new[] { PluginDll, Record, Proxy + Backup, Config + Backup });
+            if (!Has(Record) || Has(Mirror) || !Has(PluginDll)) return false;
+            var text = File.ReadAllText(At(Record)).Trim();
+            if (text != "" && text != "{" && text != "{}") return false;
+            try { return AssemblyName.GetAssemblyName(At(PluginDll)).Name == "AliceGearAssistant"; }
+            catch (BadImageFormatException) { return false; }
+        }
+
+        bool NeedsRecovery()
+        {
+            if (!Has(Record)) return Has(Mirror);
+            try
+            {
+                var current = ReadRecord();
+                if (!Has(Mirror)) return false;
+                if (!current.PreviousDll && Has(PluginDll + Backup)) return true;
+                return !current.SupportsPreserve && ReleaseVersion.Newer(ReadRecord(Mirror).Version, current.Version);
+            }
+            catch (UserError)
+            {
+                if (EmptyLegacyRecord()) return true;
+                if (!Has(Mirror)) throw;
+                ReadRecord(Mirror);
+                return true;
+            }
+        }
+
+        void Recover(bool installing = false)
+        {
+            var paths = new[] { Record, Mirror, PluginDll }.Concat(LoaderFiles.Keys)
+                .Concat(LoaderFiles.Keys.Concat(loaderLeftovers).Concat(new[] { PluginDll }).Select(f => f + Backup));
             Guard(() =>
             {
+                // 先检查版本和归属。旧 EXE 即使遇到中断的新版，也不能先清理掉它的事务文件。
+                if (!Has(Record) && Has(Record + Old))
+                {
+                    CheckVersion(ReadRecord(Record + Old));
+                    File.Move(At(Record + Old), At(Record));
+                }
+                if (NeedsRecovery())
+                {
+                    if (Has(Mirror))
+                    {
+                        var saved = ReadRecord(Mirror);
+                        CheckVersion(saved);
+                        var repair = At(Record + ".repair-" + Guid.NewGuid().ToString("N"));
+                        try
+                        {
+                            File.Copy(At(Mirror), repair);
+                            if (Has(Record)) File.Replace(repair, At(Record), null);
+                            else File.Move(repair, At(Record));
+                        }
+                        finally { Try(() => File.Delete(repair)); }
+                    }
+                    else if (installing && EmptyLegacyRecord())
+                    {
+                        CheckVersion(new InstallRecord());
+                        adopting = true;
+                    }
+                    else throw new UserError("旧版没有可恢复的清单副本，请先点修复；现有插件将视为手装原件");
+                }
+                var record = ReadRecord();
+                CheckVersion(record);
+                var originals = record.Backup.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (record.PreviousDll) originals.Add(PluginDll);
+                foreach (var original in originals)
+                {
+                    var path = original + Backup;
+                    var hash = Same(original, PluginDll) ? record.PreviousHash :
+                        record.OriginalHashes.TryGetValue(original, out var stored) ? stored : null;
+                    if (Has(path))
+                    {
+                        if (!string.IsNullOrEmpty(hash) && Fingerprint(File.ReadAllBytes(At(path))) != hash)
+                            throw new UserError("原件备份校验失败，未覆盖：" + path);
+                        continue;
+                    }
+                    // 记录先于备份换入时断电。只有临时备份与尚未替换的原件一致才可接续。
+                    if (Has(path + Fresh) && Intact(original, File.ReadAllBytes(At(path + Fresh)))
+                        && (string.IsNullOrEmpty(hash) || Fingerprint(File.ReadAllBytes(At(path + Fresh))) == hash))
+                        File.Move(At(path + Fresh), At(path));
+                    // 卸载已移回原件但还没删清单。校验后重建备份，安装和卸载都能再次执行。
+                    else if (Has(original) && !string.IsNullOrEmpty(hash) && Fingerprint(File.ReadAllBytes(At(original))) == hash)
+                        File.Copy(At(original), At(path));
+                    else throw new UserError("缺少安装前原件备份，保留现场，未继续：" + path);
+                }
                 foreach (var f in paths)
                 {
-                    if (Has(f + Old)) { if (Has(f)) Delete(f + Old); else File.Move(At(f) + Old, At(f)); }
+                    if (Has(f + Old))
+                    {
+                        if (Has(f)) Delete(f + Old);
+                        else File.Move(At(f) + Old, At(f));
+                    }
                     Delete(f + Fresh);
                 }
             }, "清理上次没装完的文件");
@@ -225,55 +405,115 @@ namespace AliceGearAssistant.Launcher
             NotRunning();
             Recover();
             if (Installed == null) throw new UserError("这里没有装插件");
+            if (!Has(Record)) throw new UserError("找不到助手安装记录，无法确定原文件归属，未删除。请先恢复 installed.json 备份");
             var record = ReadRecord();
+            LegacyOwner(record);
             var whole = In(record.Loader, Core);
-            var others = OtherPlugins();
-            var delete = record.Plugin.Where(f => !Same(f, PluginDll)).ToList();
+            var handOver = Has(ZhDll) && Has(ZhRecord);
+            var others = handOver || ExternalFiles().Any(f => !In(record.ExistingPlugins, PluginStamp(f)));
+            var delete = new List<string>();
             // 运行记录
-            if (Directory.Exists(At(Runtime))) delete.AddRange(Directory.EnumerateFiles(At(Runtime), "*", SearchOption.AllDirectories).Select(f => f.Substring(root.Length + 1)));
-            if (!others) delete.AddRange(record.Loader);
-            if (!others && whole) delete.AddRange(loaderLeftovers);
+            if (!record.PreviousDll && Directory.Exists(At(Runtime))) delete.AddRange(Directory.EnumerateFiles(At(Runtime), "*", SearchOption.AllDirectories).Select(f => f.Substring(root.Length + 1)));
+            if (!others) delete.AddRange(record.Loader.Where(f => !In(record.Backup, f)));
+            if (!others && !whole && record.CreatedLog && !Filled(Log) && !In(record.Preserve, Log)) delete.Add(Log);
+            if (!others && whole && record.SupportsPreserve)
+                delete.AddRange(loaderLeftovers.Where(f => !In(record.Preserve, f) && !In(record.Backup, f)));
             // 这两个最后删：中途出错还认得出装过，能再卸一次
             delete.Add(PluginDll);
+            delete.Add(Mirror);
             delete.Add(Record);
-            if (others) HandOver(record);
             Guard(() =>
             {
+                // 卸载前先排查锁定和缺失的备份，避免删了一半才发现无法交接。
+                // 手动汉化与未知第三方插件没有可接收清单的安装器。保留它们和所需的引导，
+                // 同时还原由助手临时启用的玩家配置。
+                var restore = handOver ? new List<string>() : record.Backup.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                if (record.PreviousDll) restore.Add(PluginDll);
+                foreach (var b in restore)
+                    if (!Has(b + Backup)) throw new UserError("找不到原件备份，未卸载：" + b + Backup);
+                foreach (var f in delete.Concat(restore).Concat(restore.Select(b => b + Backup)).Where(Inside).Where(Has))
+                    using (File.Open(At(f), FileMode.Open, FileAccess.Read, FileShare.None)) { }
+                // 对旧版移交来的备份也先写入原件指纹，以便恢复到一半时能安全重试。
+                if (!handOver && record.Backup.Any(b => !record.OriginalHashes.ContainsKey(b)))
+                {
+                    foreach (var path in record.Backup) record.OriginalHashes[path] = Fingerprint(File.ReadAllBytes(At(path + Backup)));
+                    var saved = new UTF8Encoding(false).GetBytes(record.ToJson());
+                    Write(new List<KeyValuePair<string, byte[]>>
+                    {
+                        new KeyValuePair<string, byte[]>(Record, saved),
+                        new KeyValuePair<string, byte[]>(Mirror, saved),
+                    });
+                }
+                if (handOver) HandOver(record);
                 foreach (var f in delete.Distinct(StringComparer.OrdinalIgnoreCase).Where(Inside))
                 {
-                    if (Same(f, PluginDll) && !others)
-                        foreach (var b in record.Backup.Where(Inside).Where(b => Has(b + Backup))) { Delete(b); File.Move(At(b) + Backup, At(b)); }
-                    Delete(f);
+                    if (Same(f, PluginDll))
+                        foreach (var b in restore)
+                        {
+                            if (Has(b)) File.Replace(At(b + Backup), At(b), null);
+                            else File.Move(At(b + Backup), At(b));
+                        }
+                    if (!Same(f, PluginDll) || !record.PreviousDll) Delete(f);
                 }
                 var folders = delete.Where(Inside).SelectMany(Parents).Concat(new[] { Runtime + @"\results", Runtime });
                 if (!others && whole) folders = folders.Concat(writable).Concat(new[] { @"BepInEx\patchers", @"BepInEx\plugins", @"BepInEx\core", "BepInEx" });
                 foreach (var d in folders.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(d => d.Length))
                     if (Directory.Exists(At(d)) && !Directory.EnumerateFileSystemEntries(At(d)).Any()) Directory.Delete(At(d));
             }, "卸载");
+            if (record.PreviousDll) return "已恢复安装前的助手 DLL，原插件仍在游戏目录内";
             return "插件已卸载" + (!whole ? "。BepInEx 不是本程序装的，留着没动" : others ? "。还有别的插件在用 BepInEx，留着没动" : "，BepInEx 也一起删掉了");
         }
 
         /// <summary>BepInEx 是本程序装的，但汉化还在用：把清单并进汉化的安装记录，由最后卸载的那个收尾。</summary>
         void HandOver(InstallRecord record)
         {
-            const string theirs = @"BepInEx\plugins\AliceGearZhCN\installed.json";
-            if (record.Loader.Count == 0 && record.Backup.Count == 0 || !Has(theirs)) return;
-            Guard(() =>
+            const string theirs = ZhRecord;
+            if (record.Loader.Count == 0 && record.Backup.Count == 0) return;
+            var zh = InstallRecord.Read(At(theirs), zh: true);
+            var preserve = record.SupportsPreserve ? record.Preserve : ExistingUserFiles().ToList();
+            if (zh.SupportsPreserve) zh.Preserve.AddRange(preserve);
+            if (record.CreatedLog && !In(preserve, Log) && Has(Log) && !Filled(Log))
+                zh.AssistantLogStamp = File.GetCreationTimeUtc(At(Log)).Ticks.ToString();
+            zh.Loader.AddRange(record.Loader);
+            zh.Backup.AddRange(record.Backup);
+            var path = At(theirs);
+            var tmp = path + ".aga-" + Guid.NewGuid().ToString("N");
+            var copied = new List<string>();
+            try
             {
-                object o;
-                try { o = Json.Parse(File.ReadAllText(At(theirs))); }
-                catch (FormatException) { return; }
-                List<object> Merge(string key, List<string> mine) => o.Items(key).OfType<string>().Concat(mine).Distinct(StringComparer.OrdinalIgnoreCase).ToList<object>();
-                File.WriteAllText(At(theirs), Json.Write(new Dictionary<string, object> { ["Version"] = o.Text("Version"), ["Plugin"] = o.Items("Plugin"), ["Loader"] = Merge("Loader", record.Loader), ["Backup"] = Merge("Backup", record.Backup) }), new UTF8Encoding(false));
-            }, "卸载");
+                // 旧汉化不认识 Preserve，但两个已发布版本都支持用 Backup 还原这些原件。
+                if (!zh.SupportsPreserve && In(record.Loader, Core))
+                    foreach (var f in preserve.Where(Has).Where(f => !In(zh.Backup, f)))
+                    {
+                        if (Has(f + Backup)) throw new UserError("已存在同名备份，未覆盖：" + f + Backup);
+                        File.Copy(At(f), At(f + Backup));
+                        copied.Add(f + Backup);
+                        zh.Backup.Add(f);
+                    }
+                File.WriteAllText(tmp, zh.ToJson(), new UTF8Encoding(false));
+                File.Replace(tmp, path, null);
+            }
+            catch
+            {
+                foreach (var copy in copied) Try(() => Delete(copy));
+                throw;
+            }
+            finally { Try(() => File.Delete(tmp)); }
         }
 
-        bool OtherPlugins()
+        string PluginStamp(string path) => path.Substring(root.Length + 1) + "|" + Fingerprint(File.ReadAllBytes(path));
+
+        IEnumerable<string> ExternalFiles()
         {
             var ours = At(PluginDir) + "\\";
+            // 汉化还原手工词库后可能只剩资源，没有可加载的插件。
+            var restored = !Has(ZhDll) && !Has(ZhRecord)
+                ? new[] { "zh.pack", "zhfont.pack", "zhimages.pack" }.Select(f => Path.Combine(Path.GetDirectoryName(At(ZhDll)), f)).ToArray()
+                : new string[0];
             return new[] { @"BepInEx\plugins", @"BepInEx\patchers" }.Select(At).Where(Directory.Exists)
                 .SelectMany(d => Directory.EnumerateFiles(d, "*", SearchOption.AllDirectories))
-                .Any(f => !f.StartsWith(ours, StringComparison.OrdinalIgnoreCase));
+                .Where(f => !f.StartsWith(ours, StringComparison.OrdinalIgnoreCase) && !In(restored, f)
+                    && (!Has(ZhRecord) || !f.StartsWith(Path.GetDirectoryName(At(ZhRecord)) + "\\", StringComparison.OrdinalIgnoreCase)));
         }
 
         static IEnumerable<string> Parents(string file)
@@ -312,28 +552,57 @@ namespace AliceGearAssistant.Launcher
 
         static void Try(Action act) { try { act(); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { } }
 
-        public sealed class InstallRecord
+        InstallRecord ReadRecord(string path = Record)
         {
-            public string Version { get; set; }
-            /// <summary>本程序装的 BepInEx 文件。本来就有的不记，卸载时也不删。</summary>
-            public List<string> Loader { get; set; } = new List<string>();
-            public List<string> Plugin { get; set; } = new List<string>();
-            /// <summary>换掉过的玩家自己的文件，原件在旁边的 .zhcn-backup，卸载时放回去。</summary>
-            public List<string> Backup { get; set; } = new List<string>();
-
-            public string ToJson() => Json.Write(new Dictionary<string, object> { ["version"] = Version, ["loader"] = Loader.ToList<object>(), ["plugin"] = Plugin.ToList<object>(), ["backup"] = Backup.ToList<object>() });
+            if (!Has(path) || adopting && path == Record) return new InstallRecord();
+            var record = InstallRecord.Read(At(path));
+            // 只接受本工具随包分发的路径。绝不能让清单里的任意游戏文件成为卸载目标。
+            if (record.Plugin.Count != 1 || !Same(record.Plugin[0], PluginDll)
+                || record.Loader.Any(f => !LoaderFiles.ContainsKey(f))
+                || record.Preserve.Any(f => !In(loaderLeftovers, f))
+                || record.Backup.Any(f => !LoaderFiles.ContainsKey(f) && !In(loaderLeftovers, f)))
+                throw new UserError("助手安装记录包含无法确认的文件，未覆盖或删除。请核对 installed.json");
+            return record;
         }
 
-        InstallRecord ReadRecord()
+        // 汉化 beta.1 不移交引导。较新版移交后，主记录损坏时副本也要能识别原归属。
+        // 只记下亲眼见过的清单，并在汉化卸载且没有第三方替换文件时接手。
+        void LegacyOwner(InstallRecord record)
         {
-            try
+            if (Has(ZhRecord) && Has(ZhDll))
             {
-                if (!Has(Record)) return new InstallRecord();
-                var o = Json.Parse(File.ReadAllText(At(Record)));
-                List<string> List(string key) => o.Items(key).OfType<string>().Where(f => !string.IsNullOrWhiteSpace(f)).ToList();
-                return new InstallRecord { Version = o.Text("version").Length > 0 ? o.Text("version") : null, Loader = List("loader"), Plugin = List("plugin"), Backup = List("backup") };
+                var zh = InstallRecord.Read(At(ZhRecord), zh: true);
+                record.LegacyLoader.Clear();
+                record.LegacyBackup.Clear();
+                if (In(zh.Plugin, ZhDll))
+                {
+                    record.LegacyLoader.AddRange(zh.Loader.Where(LoaderFiles.ContainsKey));
+                    record.LegacyBackup.AddRange(zh.Backup.Where(f => Same(f, Proxy) || Same(f, Config)));
+                }
             }
-            catch (Exception e) when (e is IOException || e is FormatException) { return new InstallRecord(); }
+            else if (!Has(ZhRecord) && !Has(ZhDll))
+            {
+                if (record.LegacyLoader.Any(f => !LoaderFiles.ContainsKey(f)
+                    || !In(record.Loader, f) && Has(f) && !Same(f, Config) && !Intact(f, LoaderFiles[f])))
+                    throw new UserError("原汉化引导文件已变化，无法确认归属，未删除或覆盖");
+                record.Loader.AddRange(record.LegacyLoader.Where(f => !In(record.Loader, f)));
+                record.Backup.AddRange(record.LegacyBackup.Where(f => (Same(f, Proxy) || Same(f, Config)) && !In(record.Backup, f)));
+                record.LegacyLoader.Clear();
+                record.LegacyBackup.Clear();
+            }
+        }
+
+        void CheckVersion(InstallRecord record)
+        {
+            if (Has(PluginDll + Backup) && (!record.PreviousDll
+                || Fingerprint(File.ReadAllBytes(At(PluginDll + Backup))) != record.PreviousHash))
+                throw new UserError("旧插件备份与安装记录不符，可能被旧安装器覆盖。请保留现场，恢复同一份备份中的 installed.json 和原插件备份后重试");
+            var target = GameFolder.BundledVersion;
+            if (ReleaseVersion.Newer(record.Version, target) || ReleaseVersion.Newer(GameFolder.VersionOf(At(PluginDll)), target)
+                || ReleaseVersion.Newer(GameFolder.VersionOf(At(PluginDll + Old)), target))
+                throw new UserError("游戏中已有更高版本的助手，已阻止降级。请使用最新启动器");
+            if (Has(@"BepInEx\plugins\AliceGearAssistant.dll"))
+                throw new UserError("plugins 根目录另有同名旧插件，可能重复加载。请先把那份 DLL 移出游戏目录并保留备份");
         }
 
         static Dictionary<string, byte[]> loader;

@@ -89,7 +89,7 @@ namespace AliceGearAssistant.Launcher
             if (report.Problem.Length > 0) log.Error(report.Problem);
             if (link.Folder() is GameFolder folder) report.ReadPluginFile(folder.RuntimeDir);
 
-            if (exitGame && !report.Stopped && report.ExitCode != RunReport.Busy && link.Now.Client != null)
+            if (exitGame && !first && !report.Stopped && report.ExitCode != RunReport.Busy && link.Now.Client != null)
                 try { await Close(); }
                 catch (GiveUp e) { log.Warn(e.Message); }
             report.Judge();
@@ -122,6 +122,7 @@ namespace AliceGearAssistant.Launcher
                     // 可能要等管理员确认，不能占着界面线程
                     Phase = "更新插件";
                     await Task.Run(() => folder.Install());
+                    if (!folder.Ready) throw new UserError("插件更新后重新检查未通过，未启动游戏。请先修复安装");
                     log.Info("插件已更新到 " + folder.InstalledVersion);
                 }
                 Phase = "等 DMM 启动游戏";
@@ -152,6 +153,8 @@ namespace AliceGearAssistant.Launcher
                 s = await Next();
                 if (s.State == LinkState.NoGame) throw new GiveUp(RunReport.NotStarted, "游戏启动后马上退出了，请直接从 DMM 启动一次看看");
             }
+            if (s.Client?.Session.Version != GameFolder.BundledVersion)
+                throw new UserError("运行中的插件版本与启动器不一致，未发送任务。请退出游戏后用最新启动器修复");
             return s;
         }
 

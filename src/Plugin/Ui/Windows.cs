@@ -34,7 +34,7 @@ namespace AliceGearAssistant
         /// <summary>翻到最后一页才能关的图片提示。</summary>
         static readonly GameType[] Tips = { Api.Type("Common.TutorialTipsWin.Body"), Api.Type("Common.DateTipsWin.Body"), Api.Type("Common.SquareTipsWin.Body"), Api.Type("Common.AnotherGearShop.NewGearWin.Body") };
 
-        /// <summary>招募点满 100 自动换券的动画，盖在招募点窗口上面，点任意处才结束。</summary>
+        /// <summary>选拔点满 100 自动换券的动画，盖在选拔点窗口上面，点任意处才结束。</summary>
         static readonly GameType PointFx = Api.Type("Common.GachaPtWin.CaptureFx");
         static readonly GameMember pointFxArea = PointFx.Member("mainPIC_");
 
@@ -67,10 +67,11 @@ namespace AliceGearAssistant
         {
             yield return Ui.Wait(what + "的确认窗", () => Has(Dialog), timeout);
             var body = Body(Dialog);
-            yield return Ui.Click(what + (yes ? "：确定" : "：取消"), () => DialogButton(body, yes), () => Gone(body), once: yes);
+            if (yes) yield return ConfirmChecked(what, body, null);
+            else yield return Ui.Click(what + "：取消", () => DialogButton(body, false), () => Gone(body));
         }
 
-        /// <summary>出击相关的确认只能点刚核对过的那一个。等按钮停稳期间可能出现其他对话框。</summary>
+        /// <summary>确认只能点刚核对过的那一个。等按钮停稳期间可能出现其他对话框。</summary>
         public static IEnumerator ConfirmChecked(string what, Component dialog, Action validate)
         {
             var text = Text(dialog);
@@ -93,7 +94,7 @@ namespace AliceGearAssistant
             var fx = Ui.Find(PointFx);
             if (Ui.Visible(fx))
             {
-                yield return Ui.Tap("招募点换券动画", () => fx ? pointFxArea.Get<Component>(fx) : null, () => fx, () => !fx);
+                yield return Ui.Tap("选拔点换券动画", () => fx ? pointFxArea.Get<Component>(fx) : null, () => fx, () => !fx);
                 yield break;
             }
             var w = Top();
@@ -149,7 +150,7 @@ namespace AliceGearAssistant
             throw TaskEnd.Failed("窗口关了 40 次还有，停在：" + Top()?.BodyType);
         }
 
-        /// <summary>关掉盖在 keep 上面的窗口（奖励、招募点数、上限提示），直到它稳定在最上面。</summary>
+        /// <summary>关掉盖在 keep 上面的窗口（奖励、选拔点数、上限提示），直到它稳定在最上面。</summary>
         public static IEnumerator CloseUntil(GameType keep)
         {
             for (var i = 0; i < 40; i++)

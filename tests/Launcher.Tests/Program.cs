@@ -36,6 +36,23 @@ namespace AliceGearAssistant.Launcher.Tests
             Settings.LocalDir = Path.Combine(work, "local");
             GameFolder.Bundled = Path.Combine(work, "bundled", "AliceGearAssistant.dll");
             var only = Arg(args, "--only");
+            if (only == "metadata")
+            {
+                var path = Arg(args, "--dll");
+                try
+                {
+                    var asm = System.Reflection.Assembly.ReflectionOnlyLoad(File.ReadAllBytes(path));
+                    Console.WriteLine(asm.FullName);
+                    return asm.GetName().Name == Path.GetFileNameWithoutExtension(path) ? 0 : 1;
+                }
+                catch (Exception e) { Console.WriteLine(e.Message); return 1; }
+            }
+            if (only == "packages")
+            {
+                PackageTests.Run(Arg(args, "--previous"), Arg(args, "--current"), Arg(args, "--config"), Arg(args, "--expected-game"));
+                Console.WriteLine($"升级包核对通过 {passed}，不对 {failed}");
+                return failed == 0 ? 0 : 1;
+            }
             // 纯逻辑回归，不打开应用、不查询或清理游戏进程。
             var logic = new[] { "plan", "schedule", "settings", "report" };
             var tests = new Dictionary<string, Action>
@@ -138,6 +155,15 @@ namespace AliceGearAssistant.Launcher.Tests
 
         static void PlanTests()
         {
+            foreach (var name in new[] { "免费招募", "免費招募" })
+            {
+                var old = new TaskInfo { Id = "free_gacha", Name = name, Desc = "原说明", DefaultOn = false };
+                var display = Plan.ForDisplay(old);
+                Check("选拔别名只更改显示 " + name, display.Name == "免费选拔" && display.Id == old.Id && !display.DefaultOn
+                    && display.Desc == old.Desc && old.Name == name);
+            }
+            Check("保留私房状态和其他地区自定义名", Plan.ForDisplay(new TaskInfo { Id = "private_multi", Name = "招募中" }).Name == "招募中"
+                && Plan.ForDisplay(new TaskInfo { Id = "free_gacha", Name = "每日免費偵察" }).Name == "每日免費偵察");
             TaskInfo T(string id, bool on = true) => new TaskInfo { Id = id, Name = id, DefaultOn = on };
             var all = new[] { "enter", "inbox", "mission_claim", "beginner_claim", "free_gacha", "gear_shop_free", "analyze", "auto_battle", "verify" }.Select(i => T(i)).Concat(new[] { T("brand_new"), T("story", false) }).ToList();
             string Join(IEnumerable<string> x) => string.Join(",", x);
@@ -157,6 +183,10 @@ namespace AliceGearAssistant.Launcher.Tests
             Check("不打自动战斗时解析一次", noBattle == "analyze", noBattle);
             Check("插件没有的任务不会出现", !Plan.Daily(all.Take(2), _ => true).Contains("verify"));
             Check("什么都没勾", Plan.Daily(all, _ => false).Count == 0);
+            Check("预发行版数字顺序和正式版", ReleaseVersion.Newer("0.1.0-beta.10", "0.1.0-beta.9")
+                && !ReleaseVersion.Newer("0.1.0-beta.9", "0.1.0-beta.10") && ReleaseVersion.Newer("0.1.0", "0.1.0-beta.11")
+                && !ReleaseVersion.Newer("0.1.0-beta.11", "0.1.0") && !ReleaseVersion.Newer("0.1.0+local", "0.1.0")
+                && ReleaseVersion.Newer("1.0.0-alpha.1", "0.2.0"));
             var start = new DateTimeOffset(2026, 12, 26, 22, 59, 59, TimeSpan.FromHours(8));
             Check("恢复时日服跨日，只拦截尚有出击任务的计划", DailyRun.StaleBattlePlan(new[] { "enter", "auto_battle" }, start, start.AddSeconds(1))
                 && !DailyRun.StaleBattlePlan(new[] { "verify" }, start, start.AddSeconds(1))

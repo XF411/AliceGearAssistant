@@ -120,7 +120,13 @@ namespace AliceGearAssistant.Launcher
         {
             var folder = settings.Folder();
             var loader = folder == null ? null : folder.Conflict() ?? (folder.Loader() == LoaderState.Good ? null : "BepInEx 没有装好，用 --install 补上");
-            var plugin = folder?.Plugin();
+            PluginState? plugin;
+            try { plugin = folder?.Plugin(); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                plugin = null;
+                loader = "无法读取助手插件，请关闭占用文件的程序后重试：" + e.Message;
+            }
             var ok = folder != null && loader == null && plugin == PluginState.Ready;
             print(new Dictionary<string, object>
             {

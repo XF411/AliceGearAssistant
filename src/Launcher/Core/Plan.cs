@@ -18,7 +18,7 @@ namespace AliceGearAssistant.Launcher
             new TaskInfo { Id = "inbox", Name = "受取箱", Desc = "全领，超过上限的留在箱子里" },
             new TaskInfo { Id = "mission_claim", Name = "领任务奖励", Desc = "已达成的每日、通常、社交任务" },
             new TaskInfo { Id = "beginner_claim", Name = "领新手任务", Desc = "已达成的新手任务" },
-            new TaskInfo { Id = "free_gacha", Name = "免费招募", Desc = "只点免费的，不用票和货币" },
+            new TaskInfo { Id = "free_gacha", Name = "免费选拔", Desc = "只点免费的，不用票和货币" },
             new TaskInfo { Id = "gear_shop_free", Name = "ギアオク 免费品", Desc = "价格为 0 的商品，有就领" },
             new TaskInfo { Id = "analyze", Name = "解析贝壳", Desc = "同星优先，放满空槽，不用电池" },
             new TaskInfo { Id = "auto_battle", Name = "曜日活动", Desc = "只用每日票，按关卡武器选队，不打主线" },
@@ -27,6 +27,13 @@ namespace AliceGearAssistant.Launcher
             new TaskInfo { Id = "verify", Name = "核对每日任务", Desc = "列出还差哪些要你自己做" },
             new TaskInfo { Id = "story", Name = "推主线", Desc = "解锁功能用，打不过只重来一次", DefaultOn = false },
         };
+
+        /// <summary>只更新内置任务的旧显示名，保留缓存原文、用户自定名称及历史报告。</summary>
+        public static TaskInfo ForDisplay(TaskInfo task)
+        {
+            if (task.Id != "free_gacha" || task.Name != "免费招募" && task.Name != "免費招募") return task;
+            return new TaskInfo { Id = task.Id, Name = "免费选拔", Desc = task.Desc, DefaultOn = task.DefaultOn };
+        }
 
         /// <summary>按固定顺序排好勾选的任务。插件新增的、这里不认识的，放在收尾之前。</summary>
         public static List<string> Daily(IEnumerable<TaskInfo> tasks, Func<TaskInfo, bool> wanted)
@@ -42,31 +49,5 @@ namespace AliceGearAssistant.Launcher
                 if (on.Contains(id) && plan.LastOrDefault() != id) plan.Add(id);
             return plan;
         }
-    }
-
-    /// <summary>每日定时。只在程序开着时有效。</summary>
-    public static class Schedule
-    {
-        static readonly TimeSpan Late = TimeSpan.FromMinutes(30);
-
-        public static bool TryParse(string text, out TimeSpan time) =>
-            TimeSpan.TryParseExact((text ?? "").Trim().Replace('：', ':'), new[] { @"h\:mm", @"hh\:mm" }, null, out time);
-
-        public static DateTime Next(DateTime now, TimeSpan at) => now < now.Date + at ? now.Date + at : now.Date.AddDays(1) + at;
-
-        /// <summary>
-        /// last 是上次检查的时刻。到点返回 true；电脑睡着了、晚了超过 30 分钟返回 false；还没到点返回 null。
-        /// </summary>
-        public static bool? Due(DateTime last, DateTime now, TimeSpan at)
-        {
-            var next = Next(last, at);
-            if (now < next) return null;
-            // 睡了不止一天时，看最近的那一次
-            while (next.AddDays(1) <= now) next = next.AddDays(1);
-            return now - next <= Late;
-        }
-
-        /// <summary>两次检查之间系统时间有没有被改过。steady 是这段时间实际过了多久，睡眠也算在内。</summary>
-        public static bool ClockMoved(DateTime last, DateTime now, TimeSpan steady) => (now - last - steady).Duration() > TimeSpan.FromMinutes(2);
     }
 }

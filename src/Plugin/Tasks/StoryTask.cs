@@ -234,9 +234,10 @@ namespace AliceGearAssistant
                 yield return Ui.Wait("出击确认窗", () => Left() || Windows.Top()?.Ready == true, 120);
                 if (Left()) break;
                 if (Windows.Has(GearOver)) throw TaskEnd.Blocked("装备超过持有上限，不能出击，请先整理装备");
-                if (!CapacityWarning.Known(Windows.Body(Windows.Dialog))) throw TaskEnd.Blocked("出击前出现了不认识的窗口，未确认：" + Windows.Top()?.BodyType);
-                ctx.Warn("出击前的提示：" + Windows.Text(Windows.Body(Windows.Dialog)));
-                yield return Windows.Answer("出击", true);
+                var dialog = Windows.Body(Windows.Dialog);
+                if (!CapacityWarning.Known(dialog)) throw TaskEnd.Blocked("出击前出现了不认识的窗口，未确认：" + Windows.Top()?.BodyType);
+                ctx.Warn("出击前的提示：" + Windows.Text(dialog));
+                yield return Windows.ConfirmChecked("出击", dialog, null);
                 yield return Ui.Wait("进入战斗", () => Left() || Windows.Top() != null, 120);
             }
         }

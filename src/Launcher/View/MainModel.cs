@@ -144,7 +144,7 @@ namespace AliceGearAssistant.Launcher
             attached = false;
             if (s.State != LinkState.Ready || s.Status.Results.Count == 0) return;
             var report = new RunReport { StartedAt = attachedAt, Results = s.Status.Results.ToList(), Stopped = s.Status.Results.Any(r => r.Status == "skipped") };
-            foreach (var t in settings.Known) report.Names[t.Id] = t.Name;
+            foreach (var t in settings.Known) report.Names[t.Id] = Plan.ForDisplay(t).Name;
             if (folder != null) report.ReadPluginFile(folder.RuntimeDir);
             report.Judge();
             Keep(report);
@@ -229,7 +229,7 @@ namespace AliceGearAssistant.Launcher
         }
 
         StepItem FromResult(TaskResult r) => new StepItem { Name = NameOf(r.Task), Status = r.Status, Detail = r.Detail, Took = r.Seconds > 0 ? Short(r.Seconds) : "" };
-        string NameOf(string id) => settings.Known.FirstOrDefault(t => t.Id == id)?.Name ?? id;
+        string NameOf(string id) => settings.Known.Where(t => t.Id == id).Select(Plan.ForDisplay).FirstOrDefault()?.Name ?? id;
 
         /// <summary>1:05、1:02:03 这样的写法。</summary>
         static string Short(double seconds)
@@ -334,9 +334,10 @@ namespace AliceGearAssistant.Launcher
 
         void FillTasks()
         {
-            if (Tasks.Select(t => (t.Info.Id, t.Name, t.Desc)).SequenceEqual(settings.Known.Select(t => (t.Id, t.Name, t.Desc)))) return;
+            var display = settings.Known.Select(Plan.ForDisplay).ToList();
+            if (Tasks.Select(t => (t.Info.Id, t.Name, t.Desc)).SequenceEqual(display.Select(t => (t.Id, t.Name, t.Desc)))) return;
             Tasks.Clear();
-            foreach (var t in settings.Known) Tasks.Add(new TaskItem(t, settings, () => { Save(); ShowRun(link.Now); Refresh(); }));
+            foreach (var t in display) Tasks.Add(new TaskItem(t, settings, () => { Save(); ShowRun(link.Now); Refresh(); }));
         }
 
         public void ResetTasks()
@@ -505,7 +506,7 @@ namespace AliceGearAssistant.Launcher
         /// <summary>插件和 BepInEx 都能用。插件版本旧不算，开游戏前会自动更新。</summary>
         bool Installed => folder != null && plugin != PluginState.Missing && loader == LoaderState.Good;
         public bool PluginInstalled => folder != null && plugin != PluginState.Missing;
-        public string PluginText => folder == null || plugin == PluginState.Missing ? "没有安装" : "已安装 " + folder.InstalledVersion + (plugin == PluginState.Outdated ? "，下次启动游戏时自动更新" : "，是最新的");
+        public string PluginText => folder == null || plugin == PluginState.Missing ? "没有安装" : "已安装 " + folder.InstalledVersion + (plugin == PluginState.Newer ? "，请换用更新的启动器" : plugin == PluginState.Outdated ? "，下次启动游戏时自动更新" : "，是最新的");
         public string InstallButton => plugin == PluginState.Missing ? "安装" : loader != LoaderState.Good ? "修复" : plugin == PluginState.Outdated ? "更新" : "重新安装";
         public bool CanInstall => folder != null && conflict == null && link.Now.Pid == 0 && run == null && !installing;
         public string About => "版本 " + Installer.Version + "。非官方工具，与 COLOPL、Pyramid 无关。使用第三方工具可能违反游戏条款，风险自负。";

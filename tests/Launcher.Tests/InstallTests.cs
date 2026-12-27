@@ -65,6 +65,27 @@ namespace AliceGearAssistant.Launcher.Tests
             var record = Json.Parse(File.ReadAllText(At(@"BepInEx\plugins\AliceGearZhCN\installed.json")));
             Check("BepInEx 的清单交给了汉化", record.Items("Loader").Contains(@"BepInEx\core\BepInEx.dll") && record.Items("Loader").Contains("winhttp.dll") && record.Text("Version") == "1" && record.Items("Plugin").Count == 1);
 
+            // 接口契约试验，不冒充真正的下一版汉化。大小写、路径、未知字段、去重。
+            Start();
+            Put(@"BepInEx\config\BepInEx.cfg", "原配置");
+            Put(@"BepInEx\LogOutput.log", "原日志");
+            f.Install();
+            var own = Json.Parse(File.ReadAllText(At(@"BepInEx\plugins\AliceGearAssistant\installed.json")));
+            Check("助手 preserve 为相对路径数组", own.Items("preserve").Count == 2 && own.Items("preserve").Contains(@"BepInEx\config\BepInEx.cfg"));
+            Put(@"BepInEx\plugins\AliceGearZhCN\AliceGearZhCN.dll", "接口样本");
+            var zhPath = @"BepInEx\plugins\AliceGearZhCN\installed.json";
+            Put(zhPath, "{\"Version\":\"1\",\"Loader\":[],\"Plugin\":[\"x\"],\"Backup\":[],\"Preserve\":[\"bepinex/config/BepInEx.cfg\",\"BepInEx/cache/chainloader_typeloader.dat\"],\"Previous\":[\"原词库\"],\"Extra\":{\"x\":true}}");
+            f.Remove();
+            var merged = Json.Parse(File.ReadAllText(At(zhPath)));
+            Check("向新汉化移交 Preserve 取并集并保留未知字段", merged.Items("Preserve").Count == 3
+                && merged.Items("Preserve").Contains(@"BepInEx\LogOutput.log") && merged.Items("Preserve").Contains(@"BepInEx\cache\chainloader_typeloader.dat")
+                && merged.Items("Previous").Contains("原词库") && merged.Get("Extra").Flag("x") && merged.Get("preserve") == null);
+
+            Start();
+            f.Install();
+            var empty = Json.Parse(File.ReadAllText(At(@"BepInEx\plugins\AliceGearAssistant\installed.json")));
+            Check("空 preserve 也声明交接能力", empty.Get("preserve") is List<object> list && list.Count == 0);
+
             // 玩家自己的 BepInEx：能用就一个字节都不动，坏的补上，卸载时改回原样
             full = Start();
             f.Install();

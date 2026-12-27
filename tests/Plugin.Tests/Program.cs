@@ -333,6 +333,16 @@ namespace AliceGearAssistant.Tests
             var legacyCtx = new TaskContext(legacy, new Round(), new Dictionary<string, object> { ["stage"] = "1-1" });
             var refused = Throws<TaskEnd>(() => legacy.Run(legacyCtx).MoveNext());
             Check("旧版指定主线参数在访问游戏前即停止", refused?.Outcome == Outcome.Blocked && refused.Message.Contains("stage"));
+            Check("免费确认按运行中的本地化模板逐字核对", FreeGachaTask.MatchesConfirmation("「{0}」免费招募？", "甲", "「甲」免费招募？")
+                && FreeGachaTask.MatchesConfirmation("無料で{0}をスカウト", "甲", "無料で甲をスカウト")
+                && FreeGachaTask.MatchesConfirmation("现在免费招募【{0}】", "甲", "现在免费招募【甲】"));
+            Check("新旧选拔用语都由当次模板核实", FreeGachaTask.MatchesConfirmation("免费选拔【{0}】", "甲", "免费选拔【甲】")
+                && FreeGachaTask.MatchesConfirmation("免費招募【{0}】", "甲", "免費招募【甲】")
+                && !FreeGachaTask.MatchesConfirmation("免费选拔【{0}】", "甲", "招募中")
+                && !FreeGachaTask.MatchesConfirmation("免费选拔【{0}】", "甲", "免费招募【甲】"));
+            Check("翻译缺参数、文案不符、格式损坏都不得确认", !FreeGachaTask.MatchesConfirmation("免费", "甲", "免费")
+                && !FreeGachaTask.MatchesConfirmation("{0}免费", "甲", "甲付费") && !FreeGachaTask.MatchesConfirmation("{0}免费", "甲", "乙免费")
+                && !FreeGachaTask.MatchesConfirmation("{1}", "甲", "甲") && !FreeGachaTask.MatchesConfirmation("", "甲", ""));
             WeekdayPlanTests.Run(Check);
             Check("关卡武器优先于每日武器", Weekday.BestParty(parties, new List<DailyMission> { rifle }, 2, 2, true) == 0);
             Check("关掉换队或无匹配不能误出击", Weekday.BestParty(parties, new List<DailyMission>(), 2, 2, false) == -1
@@ -345,8 +355,8 @@ namespace AliceGearAssistant.Tests
                 && !Weekday.Confirmed(queued, new List<uint> { 7 }, 1) && !Weekday.Confirmed(queued, new List<uint> { 5 }, 0)
                 && !Weekday.Confirmed(queued, new List<uint> { 5 }, 2) && !Weekday.Confirmed(queued, new List<uint> { 5, 7 }, 1));
             var grouped = new object[] { 1, 10, 11, 12, 13, 50 };
-            Check("招募点转券时对照两个余额", ScoutBalance.Compare(new ScoutBalance { Points = 99, Tickets = 1 }, new ScoutBalance { Points = 3, Tickets = 2 })
-                == "招募点 99 → 3，招募券 1 → 2" && ScoutBalance.Compare(null, null).Contains("待核对"));
+            Check("选拔点转券时对照两个余额", ScoutBalance.Compare(new ScoutBalance { Points = 99, Tickets = 1 }, new ScoutBalance { Points = 3, Tickets = 2 })
+                == "选拔点 99 → 3，选拔券 1 → 2" && ScoutBalance.Compare(null, null).Contains("待核对"));
             Check("解析同星成组", AnalyzeTask.Pick(grouped, x => (int)x, 4, false, x => (int)x / 10)
                 .SequenceEqual(new object[] { 10, 11, 12, 13 }));
             var shells = new object[] { 60f, 5f, 300f, 15f, 5f };

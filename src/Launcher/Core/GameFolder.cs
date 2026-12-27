@@ -7,13 +7,7 @@ using System.Security.Principal;
 
 namespace AliceGearAssistant.Launcher
 {
-    public enum PluginState { Missing, Outdated, Ready }
-
-    /// <summary>操作没做成，内容可以直接给人看。</summary>
-    public sealed class UserError : Exception
-    {
-        public UserError(string message) : base(message) { }
-    }
+    public enum PluginState { Missing, Outdated, Ready, Newer }
 
     /// <summary>游戏目录：找到它，看插件和 BepInEx 装没装好。</summary>
     public sealed class GameFolder
@@ -71,7 +65,10 @@ namespace AliceGearAssistant.Launcher
 
         public PluginState Plugin()
         {
-            if (!File.Exists(Installed)) return PluginState.Missing;
+            if (!File.Exists(Installed))
+                return File.Exists(Path.Combine(PluginDir, "installed.json")) || File.Exists(Path.Combine(PluginDir, "installed.json.recovery")) || File.Exists(Installed + ".zhcn-old")
+                    ? PluginState.Outdated : PluginState.Missing;
+            if (ReleaseVersion.Newer(InstalledVersion, BundledVersion)) return PluginState.Newer;
             return File.ReadAllBytes(Installed).SequenceEqual(BundledPlugin) ? PluginState.Ready : PluginState.Outdated;
         }
 
@@ -109,16 +106,10 @@ namespace AliceGearAssistant.Launcher
                 var why = Elevate(action, Root);
                 if (why != null) throw new UserError(why);
             }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                throw new UserError("操作没有完成，请关闭占用文件的程序后重试：" + e.Message);
+            }
         }
-    }
-
-    /// <summary>读 JSON 用的小工具，缺了就给空值，不抛异常。</summary>
-    public static class JsonRead
-    {
-        public static object Get(this object o, string key) => o is Dictionary<string, object> map && map.TryGetValue(key, out var v) ? v : null;
-        public static string Text(this object o, string key) => o.Get(key) as string ?? "";
-        public static bool Flag(this object o, string key, bool missing = false) => o.Get(key) as bool? ?? missing;
-        public static double Number(this object o, string key) => o.Get(key) as double? ?? 0;
-        public static List<object> Items(this object o, string key) => o.Get(key) as List<object> ?? new List<object>();
     }
 }

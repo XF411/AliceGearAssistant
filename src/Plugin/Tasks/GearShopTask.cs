@@ -79,8 +79,16 @@ namespace AliceGearAssistant
             yield return ScrollList.Tap("选免费品", () => Holder(tab), IsFree, () => Windows.Has(Windows.Dialog) || Windows.Has(Purchase));
             if (Windows.Has(Purchase))
             {
-                if (unitCost.Get<int>(Windows.Body(Purchase)) != 0) throw TaskEnd.Failed("打开的商品要花钱，没有买");
-                yield return Ui.Click("领取", () => submit.Get<Component>(Windows.Body(Purchase)), () => !Windows.Has(Purchase), once: true);
+                var dialog = Windows.Body(Purchase);
+                var button = submit.Get<Component>(dialog);
+                void CheckFree()
+                {
+                    if (!dialog || !button || Windows.Top()?.Body != dialog || Windows.Body(Purchase) != dialog
+                        || submit.Get<Component>(dialog) != button || unitCost.Get<int>(dialog) != 0)
+                        throw TaskEnd.Blocked("无法确认原商品仍为免费，未领取");
+                }
+                CheckFree();
+                yield return Ui.Click("领取", () => button, () => !Windows.Has(Purchase), once: true, beforePress: CheckFree);
             }
             else yield return Windows.Answer("领取免费品", true);
             yield return Ui.Wait("领取结果", () => GameState.BusyReason == null && !Window.Is(Windows.Top()?.Body), 30);
