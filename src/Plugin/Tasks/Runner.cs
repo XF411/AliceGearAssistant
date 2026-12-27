@@ -148,7 +148,7 @@ namespace AliceGearAssistant
             catch (Exception e) { return "读不到付费货币余额，没法保证安全，已停止：" + e.Message; }
             Round.GemBefore = Round.GemBefore ?? gem;
             Round.GemAfter = gem ?? Round.GemAfter;
-            return guard.Check(gem);
+            return guard.Check(gem) is string less ? less + "。已停止全部任务" : null;
         }
 
         void Next()

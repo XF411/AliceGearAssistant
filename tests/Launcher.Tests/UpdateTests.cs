@@ -93,6 +93,9 @@ namespace AliceGearAssistant.Launcher.Tests
             Quiet("数组里全是不认识的东西", _ => Task.FromResult("[1,null,\"x\",[],{},{\"tag_name\":5,\"body\":[]}]"), "没有新版本");
             UpdateCheck.Current = "看不懂的版本";
             Quiet("自己的版本号认不出来时不提示", Serve(Betas(9, 1)), "没有新版本");
+            UpdateCheck.Current = "0.1.0-beta.1";
+            UpdateCheck.Fetch = Serve(new[] { Item("v0.1.0-beta.3", "# 甲" + new string(' ', 50000) + "乙"), Item("v0.1.0-beta.2", "丙") });
+            Check("某一版写得很怪，不影响查到新版本", UpdateCheck.Find(log).GetAwaiter().GetResult().Count == 2, lines.Last());
 
             var opened = new List<string>();
             var browse = UpdateCheck.Browse;
@@ -117,6 +120,8 @@ namespace AliceGearAssistant.Launcher.Tests
             Same("只取“更新内容”那一段，到同级标题为止", "前言\n\n## 更新内容\n- 甲\n### 小标题\n- 乙\n\n## 校验值\n" + sum, "・甲\n小标题\n・乙");
             Same("更高级的标题也算结束", "### 更新内容\r\n甲\r\n# 其他\r\n乙", "甲");
             Same("标题写法不同也认", "## **更新内容**： ##\n甲\n## 别的", "甲");
+            Same("标题前面有图案也认", "## ✨️ 更新内容\n甲\n## 别的", "甲");
+            Same("标题收尾的 # 去掉，别的 # 留着", "# 甲 ##\n# 乙#\n# 丙 # #  \n# C#\n#\n###\n#丁\n####### 戊", "甲\n乙#\n丙 #\nC#\n#丁\n####### 戊");
             Same("代码块里的不算标题", "```\n## 更新内容\n假的\n```\n## 更新内容\n真的", "真的");
             Same("没有“更新内容”就整篇，去掉校验值", "# 0.1.0-beta.4\n\n修好了甲。\n\n- 文件 a.zip：" + sum + "\n- 乙\n\n## 校验值\n\n| 文件 | SHA-256 |\n|---|---|\n| a.zip | `" + sum.ToUpperInvariant() + "` |\n\n## 注意\n丙", "0.1.0-beta.4\n修好了甲。\n・乙\n注意\n丙");
             Same("带子标题的校验小节也整节去掉", "甲\n## 校验\n### a.zip\n" + sum + "\n### b.zip\n```\n" + sum + "  b.zip\n```\n", "甲");
@@ -137,6 +142,8 @@ namespace AliceGearAssistant.Launcher.Tests
             var clock = System.Diagnostics.Stopwatch.StartNew();
             foreach (var hard in new[] { new string('*', 50000), new string('`', 50000) + "a", string.Concat(Enumerable.Repeat("`a``b", 10000)), new string('[', 50000), string.Concat(Enumerable.Repeat("**a", 20001)), "#" + new string(' ', 50000) + "a", new string(' ', 50000) })
                 Check("难匹配的内容也不丢字 " + hard.Substring(0, 6), ReleaseNotes.Read(hard).Count == 1);
+            foreach (var hard in new[] { "a" + new string(' ', 50000) + "b", "a" + string.Concat(Enumerable.Repeat(" #", 30000)) + "b", "a" + new string('#', 50000) + "b", "a" + new string('-', 50000) + "b" })
+                Same("难匹配的标题也不丢字 " + hard.Substring(0, 6), "# " + hard, hard);
             Check("难匹配的内容不会卡住", clock.Elapsed.TotalSeconds < 15, clock.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
         }
     }

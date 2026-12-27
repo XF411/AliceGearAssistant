@@ -8,7 +8,7 @@
   <WindowChrome.WindowChrome>
     <WindowChrome CaptionHeight="66" ResizeBorderThickness="6" GlassFrameThickness="0,0,0,1" CornerRadius="0" UseAeroCaptionButtons="False" />
   </WindowChrome.WindowChrome>
-  <Grid>
+  <Grid x:Name="body">
     <Grid.RowDefinitions><RowDefinition Height="26" /><RowDefinition Height="Auto" /><RowDefinition /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
 
     <Grid>

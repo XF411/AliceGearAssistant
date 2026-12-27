@@ -38,6 +38,8 @@ namespace AliceGearAssistant
         GemGuard guard;
         bool? supported;
         bool acting, started, given;
+        /// <summary>付费货币出过问题，等玩家看过、关掉再打开，下一场也不自己接着打。</summary>
+        bool stuck;
         int turn, frames, scansBefore;
         double nextLook, since, noticeUntil, spent, worst;
         string notice;
@@ -46,7 +48,7 @@ namespace AliceGearAssistant
         public string Hint(double now)
         {
             if (now < noticeUntil) return notice;
-            if (!On || fight == null || !(started || given)) return null;
+            if (!On || fight == null || !(started || given || stuck)) return null;
             return "战斗辅助：" + Detail;
         }
 
@@ -54,12 +56,14 @@ namespace AliceGearAssistant
         public void Toggle(double now)
         {
             Turn(!On);
-            Notice(now, On ? "战斗辅助已打开，进入单人战斗自动开始" : "战斗辅助已关闭");
+            // 用不了的原因后半截是缺了哪些接口，画面上只写前半截，全文在启动器里
+            Notice(now, !On ? "战斗辅助已关闭" : State == ResidentState.Blocked ? "战斗辅助用不了：" + Detail.Split('：')[0] : "战斗辅助已打开，进入单人战斗自动开始");
         }
 
         protected override void Turned()
         {
             Leave();
+            stuck = false;
             base.Turned();
             if (On && Unavailable() is string why) Say(ResidentState.Blocked, why);
         }
@@ -74,7 +78,7 @@ namespace AliceGearAssistant
             watch.Restart();
             var was = acting;
             try { Step(now, dailyBusy, clicked); }
-            catch (Exception e) { Give(ResidentState.Blocked, "停手了，" + (e is TaskEnd ? "" : "程序出错：") + e.Message); }
+            catch (Exception e) { Fail(e); }
             if (!was && !acting) return;
             var cost = watch.Elapsed.TotalMilliseconds;
             frames++;
@@ -84,9 +88,10 @@ namespace AliceGearAssistant
 
         void Step(double now, bool dailyBusy, bool clicked)
         {
-            if (dailyBusy) { Leave(); Say(ResidentState.Paused, "日常正在跑，先让开"); return; }
+            if (dailyBusy) { Leave(); if (!stuck) Say(ResidentState.Paused, "日常正在跑，先让开"); return; }
             var battle = Battle();
             if (!ReferenceEquals(battle, fight)) { Leave(); fight = battle; }
+            if (stuck) return;
             if (fight == null) { Say(ResidentState.Waiting, "进入单人战斗后自动开始"); return; }
             if (given) return;
             if (clicked && acting) { Give(ResidentState.Paused, "这一场交给你，下一场继续"); return; }
@@ -113,8 +118,8 @@ namespace AliceGearAssistant
             guard = guard ?? new GemGuard();
             string gem;
             try { gem = guard.Check(ReadGem()); }
-            catch (Exception e) { gem = "读不到付费货币余额，没法保证安全，已停止：" + e.Message; }
-            if (gem != null) throw TaskEnd.Blocked(gem);
+            catch (Exception e) { gem = "读不到付费货币余额，没法保证安全：" + e.Message; }
+            if (gem != null) { stuck = true; throw TaskEnd.Blocked(gem + "。处理好以后，把战斗辅助关掉再打开"); }
             if (!started)
             {
                 started = true;
@@ -133,7 +138,19 @@ namespace AliceGearAssistant
             Drop();
             given = true;
             Say(state, why);
-            Report(why);
+            Report(state == ResidentState.Blocked ? "停手" : why);
+        }
+
+        /// <summary>出了问题，写明原因停手。同一个问题只记一次日志：连战斗都读不到时，每帧都会走到这里。</summary>
+        void Fail(Exception e)
+        {
+            var why = "停手了，" + (e is TaskEnd ? "" : "程序出错：") + e.Message;
+            if (!given || Detail != why)
+            {
+                Log.Warn("[战斗辅助] " + why);
+                if (!(e is TaskEnd)) Log.Error(e.ToString());
+            }
+            Give(ResidentState.Blocked, why);
         }
 
         void Drop()

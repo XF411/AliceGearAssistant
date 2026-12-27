@@ -21,8 +21,7 @@ namespace AliceGearAssistant.Launcher
             model.Failed = message => MessageBox.Show(this, message, Title, MessageBoxButton.OK, MessageBoxImage.Warning);
             DataContext = model;
             InitializeComponent();
-            // 自己画标题栏时，最大化会超出屏幕一圈边框的宽度
-            StateChanged += (_, __) => body.Margin = new Thickness(WindowState == WindowState.Maximized ? SystemParameters.WindowResizeBorderThickness.Left + 4 : 0);
+            FitMaximized(this, body);
             // 小屏幕或高缩放时放不下默认大小：按工作区收小，标题栏要露在外面
             var room = SystemParameters.WorkArea;
             MinWidth = Math.Min(MinWidth, room.Width);
@@ -44,6 +43,10 @@ namespace AliceGearAssistant.Launcher
                 row?.BringIntoView(new Rect(0, 0, 1, row.ActualHeight * 3));
             };
         }
+
+        /// <summary>自己画标题栏的窗口，最大化会超出屏幕一圈边框的宽度，内容要往里收。</summary>
+        internal static void FitMaximized(Window window, FrameworkElement body) =>
+            window.StateChanged += (_, __) => body.Margin = new Thickness(window.WindowState == WindowState.Maximized ? SystemParameters.WindowResizeBorderThickness.Left + 4 : 0);
 
         /// <summary>再次打开程序时，把已经开着的窗口叫出来。</summary>
         public void ComeBack()

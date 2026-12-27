@@ -66,7 +66,7 @@ namespace AliceGearAssistant
             var before = last;
             last = gem;
             return before.HasValue && gem.HasValue && gem < before
-                ? $"付费货币（カラット）从 {before} 减到 {gem}，已停止全部任务，请检查"
+                ? $"付费货币（カラット）从 {before} 减到 {gem}，请检查"
                 : null;
         }
     }

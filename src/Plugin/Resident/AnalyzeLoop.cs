@@ -32,7 +32,7 @@ namespace AliceGearAssistant
         double nextLook, deadline, resumeAt, blindUntil;
         ResidentState resumeState;
         string resumeWhy;
-        /// <summary>上次做到一半让开了，解析窗可能还开着。</summary>
+        /// <summary>上次做到一半让开了，解析窗可能还开着，而且之后玩家没有碰过。</summary>
         bool leftOpen;
         /// <summary>出过问题，等玩家关掉再打开，不自己反复试。</summary>
         bool stuck;
@@ -50,6 +50,8 @@ namespace AliceGearAssistant
         public void Tick(double now, bool dailyBusy, bool playing, bool pressed)
         {
             if (flow != null) { Step(now, dailyBusy, pressed); return; }
+            // 让开以后玩家又按过，那扇窗就算他的：里面可能有他挑好的贝壳，不能替他关
+            if (pressed) leftOpen = false;
             if (!On || stuck || now < nextLook) return;
             nextLook = now + LookSeconds;
             try { Consider(now, dailyBusy, playing); }
@@ -78,7 +80,6 @@ namespace AliceGearAssistant
             deadline = now + WorkSeconds;
             flow = new Flow(Work(ctx, leftOpen));
             leftOpen = true;
-            if (stock.Empty == null) blindUntil = now + BlindSeconds;
             Say(ResidentState.Working, "放贝壳");
         }
 
@@ -104,6 +105,8 @@ namespace AliceGearAssistant
                 if (!flow.Done) { Say(ResidentState.Working, ctx.CurrentStep); return; }
                 Drop();
                 leftOpen = false;
+                // 看完一遍才算，中途让开的不算
+                blindUntil = now + BlindSeconds;
                 Log.Info("[循环解析] " + ctx.Detail);
                 if (ctx.Outcome == Outcome.Done) Finish(ResidentState.Waiting, ctx.Detail);
                 else Later(now + RetrySeconds, ResidentState.Waiting, ctx.Detail + "，十分钟后再看");

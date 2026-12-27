@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -86,6 +87,8 @@ namespace AliceGearAssistant.Tests
             plan = new MultiPlan(5);
             plan.Pick(week);
             while (plan.Record(true)) { }
+            check("联机：全赢但打的途中过了零点，说是换日，不说没增加", !plan.Verify(5, newDay: true) && plan.Stop.Contains("零点") && !plan.Stop.Contains("一点没增加") && !plan.More);
+            check("联机：过了零点但已经够了，照样算完成", new MultiPlan(1).Verify(0, newDay: true));
             check("联机：涨得比打的多，不当成功", new MultiPlan(5) is MultiPlan odd && odd.Pick(week) && !odd.Record(false) && !odd.Verify(2) && odd.Stop != null);
             check("联机：没有能打的关就不选", !new MultiPlan(5).Pick(new int[0]));
             // 任何一档赢或输的组合都要停得下来，而且不超过上限
@@ -98,6 +101,23 @@ namespace AliceGearAssistant.Tests
                         if (plan.Fought > MultiPlan.MaxFights || (left > 0) != (plan.Stop != null && left > 0)) check($"联机：组合 {mask}/{count}/{need}", false);
                     }
             check("联机：所有输赢组合都停得下来", true);
+
+            // 载入多久、之后有没有开打，收尾前等多久、说什么
+            (double waited, string said) Settle(double loading, bool fight = false)
+            {
+                var from = Clock.Now;
+                string why = null;
+                var flow = new Flow(PrivateMultiTask.Settle(() => fight && Clock.Now - from >= loading, () => Clock.Now - from < loading, x => why = x));
+                for (flow.Tick(Clock.Now); !flow.Done; flow.Tick(Clock.Now)) Clock.Advance(0.1);
+                return (Clock.Now - from, why);
+            }
+            check("联机：停止时没在载入，不用等，直接收尾", Settle(0) == (0, null));
+            var (waited, said) = Settle(12);
+            check("联机：刚建好的房间等载入完再解散", waited < 13 && said == null);
+            (waited, said) = Settle(12, fight: true);
+            check("联机：载入完发现开打了，说清楚打完要自己解散", waited < 13 && said.Contains("战斗还没打完"));
+            (waited, said) = Settle(100);
+            check("联机：一直在载入，留出解散的时间，写明要自己回去看", waited > 19 && waited < 21 && said.Contains("还在载入") && said.Contains("解散"));
         }
     }
 }

@@ -18,6 +18,7 @@ namespace AliceGearAssistant.Launcher
             ShowActivated = owner.IsActive;
             DataContext = new { Versions = $"当前 {UpdateCheck.Current}，最新 {releases[0].Version}", Releases = releases };
             InitializeComponent();
+            MainWindow.FitMaximized(this, body);
             Height = Math.Min(Height, SystemParameters.WorkArea.Height);
             // 主窗口靠着屏幕边，或者屏幕很小时，按钮也要露在外面
             Loaded += (_, __) => Native.KeepOnScreen(new WindowInteropHelper(this).Handle, new WindowInteropHelper(owner).Handle);

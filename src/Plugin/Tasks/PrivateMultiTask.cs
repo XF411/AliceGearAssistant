@@ -147,11 +147,12 @@ namespace AliceGearAssistant
                         ctx.Info($"第 {plan.Fought} 把{(won ? "赢了" : "输了")}" + (won || !plan.More ? "" : "，下一把降一档"));
                     } while (again);
                     yield return Dissolve(ctx, room);
+                    room = 0;
                 }
                 yield return Home.Go(ctx);
                 yield return ReadLeft(ctx, n => left = n);
                 var score = $"联机 {5 - left}/5，打了 {plan.Fought} 把，输 {plan.Lost} 把";
-                if (plan.Verify(left)) { ctx.Finish(Outcome.Done, score + "，已核对任务页"); yield break; }
+                if (plan.Verify(left, window.NewDay)) { ctx.Finish(Outcome.Done, score + "，已核对任务页"); yield break; }
                 if (plan.Stop != null) throw TaskEnd.Blocked(score + "。" + plan.Stop);
                 ctx.Info(score + "，接着打剩下的");
             }
@@ -286,18 +287,24 @@ namespace AliceGearAssistant
             yield return Ui.Wait("离开单人房", () => !InRoom, 60);
         }
 
-        /// <summary>中途结束时把自己的房间收拾掉。战斗里没有退出的办法，只能说清楚。</summary>
+        /// <summary>收尾前先等刚点的建房或准备落定。等不到，或者已经开打，就报告要玩家自己做什么。</summary>
+        public static IEnumerator Settle(Func<bool> fighting, Func<bool> loading, Action<string> cannot)
+        {
+            // 收尾一共 30 秒，留 10 秒给解散
+            var limit = Clock.Now + 20;
+            while (!fighting() && loading() && Clock.Now < limit) yield return 0.2f;
+            if (fighting()) cannot("战斗还没打完，打完会回到你自己的房间，请到时手动解散");
+            else if (loading()) cannot("停下时游戏还在载入，可能刚要开打，也可能刚建好房间。请回游戏看一眼，还在自己的房间里就手动解散");
+        }
+
+        /// <summary>中途结束时把自己的房间收拾掉。战斗里没有退出的办法，只能说清楚。id 是 0 就是没有建过，或者已经解散。</summary>
         static IEnumerator Undo(TaskContext ctx, uint id)
         {
-            // 可能刚点了建房或准备，先等它落定
-            var limit = Clock.Now + 10;
-            bool Settling() => GameState.BusyReason != null || (Current && (!InRoom || started.Get<bool>(controller.Get(Current))));
-            while (!GameState.Battle && Clock.Now < limit && Settling()) yield return 0.2f;
-            if (GameState.Battle)
-            {
-                ctx.UndoNote = "。战斗还没打完，打完会回到你自己的房间，请到时手动解散";
-                yield break;
-            }
+            if (id == 0) yield break;
+            // 按下准备以后，从房间到战斗出现，换页遮罩一直盖着
+            yield return Settle(() => GameState.Battle, () => GameState.BusyReason != null || (Current && (!InRoom || started.Get<bool>(controller.Get(Current)))),
+                why => ctx.UndoNote = "。" + why);
+            if (ctx.UndoNote.Length > 0) yield break;
             if (Result.Is(Page) || Reward.Is(Page)) yield return BackToRoom();
             if (!InRoom) yield break;
             yield return Windows.CloseAll();

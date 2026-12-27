@@ -206,6 +206,7 @@ namespace AliceGearAssistant.Launcher.Tests
             keep.Invoke(null, new object[] { ghostHandle, ghostHandle });
             Program.Check("比屏幕高的窗口缩进来", Inside(), new Rect(ghost.Left, ghost.Top, ghost.ActualWidth, ghost.ActualHeight).ToString());
             ghost.Close();
+            Maximized();
 
             // 什么怪内容都不能让程序出错
             UpdateCheck.Fetch = UpdateTests.Serve(new[] { UpdateTests.Item("v0.1.0-beta.5", "<b>粗</b> <color=red>红</color>\n{Binding X}\n\ud800 \u0000\u202e 反 " + new string('长', 30000) + "\n" + new string('w', 5000)), UpdateTests.Item("v0.1.0-beta.4") });
@@ -257,6 +258,50 @@ namespace AliceGearAssistant.Launcher.Tests
             Until("旧插件给的循环解析也不进日常列表", () => model.Tasks.Any(t => t.Name == "新加的任务") && model.Tasks.All(t => t.Info.Id != Plan.Retired), 5);
             window.Close();
             stop();
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, IntPtr security);
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)] static extern bool SetThreadDesktop(IntPtr desktop);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
+
+        /// <summary>最大化会抢前台，所以另开一张看不见的桌面，在上面用真窗口试。</summary>
+        static void Maximized()
+        {
+            string trouble = "没跑完", spots = "";
+            var desktop = CreateDesktop("aga-launcher-test", IntPtr.Zero, IntPtr.Zero, 0, 0x10000000 /* 全部权限 */, IntPtr.Zero);
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    if (!SetThreadDesktop(desktop)) throw new System.ComponentModel.Win32Exception();
+                    var releases = UpdateCheck.Newer("0.1.0-beta.3", UpdateTests.Serve(Sample(30))).GetAwaiter().GetResult();
+                    var owner = new Window { Left = 0, Top = 0, Width = 700, Height = 600, WindowStartupLocation = WindowStartupLocation.Manual };
+                    owner.Show();
+                    var popup = new UpdateWindow(owner, null, releases);
+                    popup.Show();
+                    popup.WindowState = WindowState.Maximized;
+                    Wait(0.3);
+                    var scale = PresentationSource.FromVisual(popup).CompositionTarget.TransformFromDevice;
+                    var room = SystemParameters.WorkArea;
+                    room.Inflate(0.5, 0.5);
+                    var parts = Find<Button>(popup).Cast<FrameworkElement>().Concat(Find<CheckBox>(popup)).Concat(Find<System.Windows.Controls.Primitives.ScrollBar>(popup)).Where(p => p.IsVisible).ToList();
+                    spots = string.Join(" ", parts.Select(p => new Rect(scale.Transform(p.PointToScreen(new Point())), scale.Transform(p.PointToScreen(new Point(p.ActualWidth, p.ActualHeight))))).Where(r => !room.Contains(r)));
+                    trouble = parts.Count < 5 ? "只找到 " + parts.Count + " 个" : popup.WindowState != WindowState.Maximized ? "没有最大化" : null;
+                    popup.WindowState = WindowState.Normal;
+                    Wait(0.1);
+                    if (((FrameworkElement)popup.Content).Margin != new Thickness()) trouble = trouble ?? "还原后边距没有收回去";
+                    popup.Close();
+                    owner.Close();
+                }
+                catch (Exception e) { trouble = e.ToString(); }
+                finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            CloseDesktop(desktop);
+            Program.Check("更新窗口最大化时能打开", trouble == null, trouble);
+            Program.Check("更新窗口最大化时，按钮、勾选框和滚动条都在屏幕里", spots.Length == 0, spots);
         }
 
         /// <summary>编出来的发布列表，内容有长有短，照着平时的写法。</summary>

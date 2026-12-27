@@ -62,7 +62,7 @@ namespace AliceGearAssistant
             return ShellStock.From(times, shells, GameState.ServerTime?.ToUnixTimeSeconds());
         }
 
-        /// <summary>常驻循环现在为什么不能动手，能动手就返回 null。leftOpen：上次让开时解析窗可能还开着，那是自己的窗，可以接着收拾。</summary>
+        /// <summary>常驻循环现在为什么不能动手，能动手就返回 null。leftOpen：上次让开时解析窗可能还开着，之后没人碰过，那是自己的窗，可以接着收拾。</summary>
         public static string NotNow(bool leftOpen)
         {
             if (!Home.Current) return "等你回到主页";

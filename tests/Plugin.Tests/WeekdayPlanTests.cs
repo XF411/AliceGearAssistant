@@ -138,6 +138,8 @@ namespace AliceGearAssistant.Tests
             check("日服零点和15点丢弃旧计划", !DailyWindow.Same(start, start.AddSeconds(1))
                 && !DailyWindow.Same(start.AddHours(15), start.AddHours(15).AddSeconds(1))
                 && DailyWindow.Same(start.AddSeconds(1), start.AddHours(2)));
+            check("每日任务只在零点换，15 点不换", !DailyWindow.SameDay(start, start.AddSeconds(1))
+                && DailyWindow.SameDay(start.AddHours(15), start.AddHours(15).AddSeconds(1)));
 
             // 穷举所有通关组合及 0～5 张余票。模拟结算后程序重启，每次只记住游戏里已经达成的状态。
             var safe = true;

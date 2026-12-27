@@ -62,6 +62,8 @@ namespace AliceGearAssistant.Tests
             public TaskEnd Trouble;
             public string NotNow;
             public bool Logged = true, Daily, Playing, Pressed;
+            /// <summary>解析窗开着。让开时会留在那里，也可能是玩家自己开的。</summary>
+            public bool Window;
             public int Opened, Closed, Cleaned, Asked, Looked;
             public bool LeftOpen;
             public Func<TaskContext, IEnumerator> Body;
@@ -74,7 +76,7 @@ namespace AliceGearAssistant.Tests
                 {
                     LoggedIn = () => Logged,
                     Look = () => { Looked++; return Stock; },
-                    NotNow = left => { Asked++; return NotNow; },
+                    NotNow = left => { Asked++; return Window && !left ? "有窗口开着" : NotNow; },
                     Work = Open,
                     Trouble = () => Trouble,
                     ReadGem = () => Gem,
@@ -86,7 +88,9 @@ namespace AliceGearAssistant.Tests
             {
                 Opened++;
                 LeftOpen = left;
+                Window = true;
                 yield return Body(ctx);
+                Window = false;
                 Closed++;
             }
 
@@ -102,6 +106,13 @@ namespace AliceGearAssistant.Tests
             public void Run(double seconds)
             {
                 for (var end = Now + seconds; Now < end - 0.001;) { Now += 0.1; Loop.Tick(Now, Daily, Playing, Pressed); }
+            }
+
+            public void Press()
+            {
+                Pressed = true;
+                Run(0.1);
+                Pressed = false;
             }
 
             public string State => Loop.State.ToString();
@@ -169,6 +180,18 @@ namespace AliceGearAssistant.Tests
             d = new Desk();
             d.Loop.Turn(true);
             d.Run(3);
+            d.Press();
+            d.Run(2);
+            d.Press();
+            d.Run(600);
+            check("解析：让开以后玩家又按过，那扇窗就算他的，不去关", d.Opened == 1 && d.Window && d.State == "Waiting" && d.Loop.Detail == "有窗口开着");
+            d.Window = false;
+            d.Run(3);
+            check("解析：玩家自己关掉以后接着做，不当成有窗要收", d.State == "Working" && d.Opened == 2 && !d.LeftOpen);
+
+            d = new Desk();
+            d.Loop.Turn(true);
+            d.Run(3);
             d.Loop.Turn(false);
             check("解析：正动手时关掉，先放完这一批", d.State == "Working" && !d.Loop.On);
             d.Run(20);
@@ -204,7 +227,8 @@ namespace AliceGearAssistant.Tests
             d.Run(600);
             check("解析：失败就停下写原因", d.State == "Blocked" && d.Loop.Detail.Contains("点了没反应") && d.Opened == 1);
 
-            IEnumerator Closed(TaskContext c) { yield return null; throw TaskEnd.Maintenance("解析维护中"); }
+            // 开窗之前就知道在维护
+            IEnumerator Closed(TaskContext c) { d.Window = false; yield return null; throw TaskEnd.Maintenance("解析维护中"); }
             d = new Desk { Body = Closed };
             d.Loop.Turn(true);
             d.Run(300);
@@ -238,6 +262,15 @@ namespace AliceGearAssistant.Tests
             d.Stock = new ShellStock { Shells = 3, Empty = 1 };
             d.Run(5);
             check("解析：能读到了就不用再等", d.Opened >= 2);
+
+            d = new Desk { Stock = new ShellStock(), Body = c => Blind(c) };
+            d.Loop.Turn(true);
+            d.Run(0.5);
+            d.Press();
+            d.Run(65);
+            check("解析：读不到槽时被打断，也是一分钟后接着做，不用等半小时", d.Opened == 2 && d.LeftOpen);
+            d.Run(1700);
+            check("解析：看过一遍才算，之后还是半小时一次", d.Opened == 2 && d.Closed == 1);
         }
 
         // ───── 战斗辅助 ─────
@@ -267,7 +300,7 @@ namespace AliceGearAssistant.Tests
                 };
             }
 
-            IEnumerator Turn(int n) { Turns++; yield return 1f; }
+            public IEnumerator Turn(int n) { Turns++; yield return 1f; }
 
             public void Run(double seconds)
             {
@@ -282,6 +315,9 @@ namespace AliceGearAssistant.Tests
             public string State => Assist.State.ToString();
             public string Hint => Assist.Hint(Now);
         }
+
+        /// <summary>编号在 after 之后的日志，“级别 内容”。</summary>
+        static List<string> Lines(long after) => ((IEnumerable)Log.Read(after)["lines"]).Cast<Dictionary<string, object>>().Select(l => l["level"] + " " + l["text"]).ToList();
 
         static void Assist()
         {
@@ -328,9 +364,28 @@ namespace AliceGearAssistant.Tests
             turns = f.Turns;
             f.Run(5);
             check("辅助：出问题的这一场不再动手", f.Turns == turns);
+            f.Fight = null;
+            f.Run(1);
+            check("辅助：不在战斗里时提示收起来，状态还写着原因", f.State == "Blocked" && f.Hint == null);
+            f.Daily = true;
+            f.Run(1);
+            f.Daily = false;
             f.Fight = new object();
             f.Run(1);
-            check("辅助：下一场照常", f.State == "Working");
+            check("辅助：余额出过问题，下一场也不自己接着打，写明要关掉再打开", f.State == "Blocked" && f.Turns == turns && f.Hint.Contains("付费货币") && f.Hint.Contains("关掉再打开"));
+            f.Assist.Turn(true);
+            f.Run(1);
+            check("辅助：玩家再打开一次就继续，之前少的不再算", f.State == "Working" && f.Turns > turns);
+            f.Assist.ReadGem = () => throw new InvalidOperationException("读不到");
+            f.Run(0.3);
+            f.Fight = new object();
+            f.Run(1);
+            check("辅助：读不到余额也一样", f.State == "Blocked" && f.Assist.Detail.Contains("余额"));
+            f.Assist.ReadGem = () => f.Gem;
+            f.Assist.Turn(false);
+            f.Assist.Turn(true);
+            f.Run(1);
+            check("辅助：关掉再打开就好", f.State == "Working");
 
             f.Daily = true;
             f.Run(0.02);
@@ -368,19 +423,41 @@ namespace AliceGearAssistant.Tests
             f.Assist.Turn(true);
             f.Run(1);
             check("辅助：出错只停这一场，写明原因", f.State == "Blocked" && f.Assist.Detail.Contains("坏了") && f.Hint.Contains("坏了"));
-            f.Assist.Turn(false);
-            f.Assist.Unavailable = () => "对不上";
-            f.Assist.Turn(true);
+            f.Assist.Turns = f.Turn;
+            f.Fight = new object();
             f.Run(1);
-            check("辅助：游戏更新后对不上就不动手", f.State == "Blocked" && f.Assist.Detail == "对不上");
+            check("辅助：下一场照常", f.State == "Working");
+
+            f = new Field { Fight = new object() };
+            f.Assist.Supported = () => throw new InvalidOperationException("关卡类型对不上");
+            f.Assist.Turn(true);
+            var from = (long)Log.Read(0)["next"];
+            f.Run(3);
+            var told = Lines(from);
+            check("辅助：还没动手就出错，日志里也有原因和出错的位置，只记一次", f.State == "Blocked" && told.Count(l => l.StartsWith("warn ") && l.Contains("关卡类型对不上")) == 1 && told.Count(l => l.StartsWith("error ") && l.Contains(nameof(ResidentTests))) == 1 && told.Count == 2);
+            f = new Field();
+            f.Assist.Battle = () => throw new InvalidOperationException("读不到战斗");
+            f.Assist.Turn(true);
+            from = (long)Log.Read(0)["next"];
+            f.Run(3);
+            check("辅助：每帧都出错时不刷日志", Lines(from).Count == 2);
+
+            f = new Field { Fight = new object() };
+            f.Assist.Unavailable = () => "要等本程序更新：战斗操作缺 Battle.IsDemo";
+            f.Press = true;
+            f.Run(1);
+            check("辅助：游戏更新后对不上就不动手", f.State == "Blocked" && f.Assist.Detail.Contains("缺 Battle.IsDemo") && f.Turns == 0);
+            check("辅助：用不了时按 Ctrl+F8，说用不了和原因，不说已打开", f.Hint == "战斗辅助用不了：要等本程序更新");
+            f.Press = true;
+            f.Run(1);
+            check("辅助：用不了时再按一次是关掉", !f.Assist.On && f.Hint.Contains("已关闭"));
 
             f = new Field { Fight = new object() };
             f.Assist.Turn(true);
             f.Run(1);
             f.Fight = null;
             f.Run(0.1);
-            var lines = ((IEnumerable)Log.Read(0)["lines"]).Cast<Dictionary<string, object>>().Select(l => (string)l["text"]);
-            check("辅助：每场结束记一行耗时", lines.Last().Contains("平均每帧") && lines.Last().Contains("全场景查找"));
+            check("辅助：每场结束记一行耗时", Lines(0).Last().Contains("平均每帧") && Lines(0).Last().Contains("全场景查找"));
             check("手动辅助允许活动和调查", BattleAssist.Allowed(120, false, false) && BattleAssist.Allowed(140, false, false));
             check("手动辅助拒绝联机和指挥官", !BattleAssist.Allowed(230, false, false) && !BattleAssist.Allowed(120, true, false) && !BattleAssist.Allowed(140, false, true));
         }

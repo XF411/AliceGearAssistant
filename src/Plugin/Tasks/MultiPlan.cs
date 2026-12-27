@@ -54,12 +54,13 @@ namespace AliceGearAssistant
             return won && More;
         }
 
-        /// <summary>打完一批，用任务页上还差的次数核对。返回 true 就是够了；否则接着打剩下的，不能再打时 Stop 里有原因。</summary>
-        public bool Verify(int left)
+        /// <summary>打完一批，用任务页上还差的次数核对。newDay 是打的途中过了日本时间零点。返回 true 就是够了；否则接着打剩下的，不能再打时 Stop 里有原因。</summary>
+        public bool Verify(int left, bool newDay = false)
         {
             if (left == 0) return true;
             var gained = before - left;
-            if (gained < 0 || gained > batch) Stop = $"打了 {batch} 把，任务页却从还差 {before} 次变成还差 {left} 次，可能跨过了刷新时间，请重新开始日常";
+            if (newDay) Stop = "打的途中过了日本时间零点，任务页上已经是新的一天，前一天的次数没法核对。请重新开始日常";
+            else if (gained < 0 || gained > batch) Stop = $"打了 {batch} 把，任务页却从还差 {before} 次变成还差 {left} 次，可能跨过了刷新时间，请重新开始日常";
             // 整批都输、又没涨，说明输的不算次数，那就按降档接着打；有赢的还不涨才是真有问题
             else if (gained == 0 && batchWon > 0) Stop = $"打了 {batch} 把，赢了 {batchWon} 把，任务页的次数一点没增加";
             else if (Stop == null && Fought >= MaxFights) Stop = TooMany;

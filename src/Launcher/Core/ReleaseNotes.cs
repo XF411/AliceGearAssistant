@@ -25,9 +25,14 @@ namespace AliceGearAssistant.Launcher
         const string Wanted = "更新内容", Nothing = "这一版没有写修改内容";
         const double Step = 16;
 
-        // 说明里写什么都可能，匹配太久就放弃，那一行原样显示
+        // 说明里写什么都可能，匹配太久就放弃，当成没匹配上，那一行原样显示
         static Regex Rule(string pattern) => new Regex(pattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
-        static readonly Regex heading = Rule(@"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$"), fence = Rule(@"^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$"), item = Rule(@"^(\s*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$"),
+        static Match Try(Regex rule, string text)
+        {
+            try { return rule.Match(text); }
+            catch (RegexMatchTimeoutException) { return Match.Empty; }
+        }
+        static readonly Regex heading = Rule(@"^ {0,3}(#{1,6})(?:[ \t]+(.*))?$"), fence = Rule(@"^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$"), item = Rule(@"^(\s*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$"),
             hash = Rule("(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])"), leftover = Rule(@"^(?:[\W_]|SHA-?256|校验[值和码]?|哈希值?|摘要|文件名?|大小|[a-z0-9.-]{1,80}\.(?:zip|exe|dll))*$"),
             // 代码、图片和链接、两种加粗
             mark = Rule(@"(?<!`)(`+)(?!`)(?<code>.+?)(?<!`)\1(?!`)|!?\[(?<link>[^\[\]]*)\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+""[^""]*"")?\)|\*\*(?=\S)(?<bold>.+?)(?<=\S)\*\*|(?<!\w)__(?=\S)(?<bold>.+?)(?<=\S)__(?!\w)");
@@ -38,24 +43,34 @@ namespace AliceGearAssistant.Launcher
             /// <summary>几级标题，0 不是标题。</summary>
             public int Level;
             public bool Code;
-            public bool Hashed => hash.IsMatch(Text);
+            public bool Hashed => Try(hash, Text).Success;
             /// <summary>校验值删掉以后剩下的表头、文件名之类。</summary>
-            public bool Leftover
-            {
-                get
-                {
-                    try { return Text.Length < 200 && leftover.IsMatch(Text); }
-                    catch (RegexMatchTimeoutException) { return false; }
-                }
-            }
+            public bool Leftover => Text.Length < 200 && Try(leftover, Text).Success;
         }
 
         public static List<NoteLine> Read(string body)
         {
             var all = Split(body);
-            var at = all.FindIndex(l => l.Level > 0 && Regex.Replace(Plain(l.Text), @"^\W+|\W+$", "") == Wanted);
+            var at = all.FindIndex(l => l.Level > 0 && Bare(Plain(l.Text)) == Wanted);
             var lines = Show(at < 0 ? WithoutHashes(all) : all.Skip(at + 1).TakeWhile(l => l.Level == 0 || l.Level > all[at].Level));
             return lines.Count > 0 ? lines : new List<NoteLine> { new NoteLine { Text = Nothing } };
+        }
+
+        /// <summary>去掉两头的标点、空格和图案。</summary>
+        static string Bare(string text)
+        {
+            int from = 0, to = text.Length;
+            while (from < to && !char.IsLetterOrDigit(text[from])) from++;
+            while (to > from && !char.IsLetterOrDigit(text[to - 1])) to--;
+            return text.Substring(from, to - from);
+        }
+
+        /// <summary>标题可以用一串 # 收尾，前面有空格的才是。</summary>
+        static string Closed(string title)
+        {
+            title = title.Trim();
+            var rest = title.TrimEnd('#');
+            return rest.Length > 0 && char.IsWhiteSpace(rest[rest.Length - 1]) ? rest.TrimEnd() : title;
         }
 
         static List<Raw> Split(string body)
@@ -64,7 +79,7 @@ namespace AliceGearAssistant.Launcher
             string open = null;
             foreach (var line in body.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
             {
-                var f = fence.Match(line);
+                var f = Try(fence, line);
                 if (open == null && f.Success) { open = f.Groups[1].Value; continue; }
                 if (open != null)
                 {
@@ -72,8 +87,8 @@ namespace AliceGearAssistant.Launcher
                     else all.Add(new Raw { Text = line, Code = true });
                     continue;
                 }
-                var h = heading.Match(line);
-                all.Add(h.Success ? new Raw { Text = h.Groups[2].Value, Level = h.Groups[1].Length } : new Raw { Text = line });
+                var h = Try(heading, line);
+                all.Add(h.Success ? new Raw { Text = Closed(h.Groups[2].Value), Level = h.Groups[1].Length } : new Raw { Text = line });
             }
             return all;
         }
@@ -106,7 +121,7 @@ namespace AliceGearAssistant.Launcher
                 if (r.Text.Trim().Length == 0) { gap = true; continue; }
                 var line = new NoteLine { Title = r.Level > 0, Gap = lines.Count > 0 && (gap || r.Level > 0) };
                 gap = false;
-                var m = r.Code || r.Level > 0 ? Match.Empty : item.Match(r.Text);
+                var m = r.Code || r.Level > 0 ? Match.Empty : Try(item, r.Text);
                 if (m.Success)
                 {
                     var indent = m.Groups[1].Value.Replace("\t", "    ").Length;
