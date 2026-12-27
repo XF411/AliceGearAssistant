@@ -5,21 +5,29 @@ using System.Reflection;
 
 namespace AliceGearAssistant
 {
-    /// <summary>只暂存当前游戏的混音总线音量。结束或还原后，保留游戏自身作出的新调整。</summary>
-    public sealed class MinimizedSound
+    /// <summary>
+    /// 游戏最小化时静音，还原就恢复，和有没有任务在跑无关。只暂存当前的混音总线音量，还原后保留游戏自身作出的新调整。
+    /// </summary>
+    public sealed class MinimizedSound : ResidentSwitch
     {
         [DllImport("user32.dll")]
         static extern bool IsIconic(IntPtr window);
+
+        [DllImport("user32.dll")]
+        static extern bool IsWindow(IntPtr window);
 
         // 游戏使用 CRI ADX。直接读写当前混音总线，不写玩家偏好，也不接触 Windows 系统音量。
         static readonly ApiGroup api = new ApiGroup("最小化静音");
         static readonly GameMember player = api.Type("Sound.Player").Member("coreInstance_g");
         MethodInfo read, write;
-        double next;
+        double next, retryAt, findWindowAt;
         float? previous;
         bool failed, confirmed;
         int attempts;
         double restoredAt;
+        IntPtr window;
+
+        const string Ready = "最小化时静音，还原就恢复";
 
         float Read()
         {
@@ -30,7 +38,21 @@ namespace AliceGearAssistant
 
         void Write(float value) => write.Invoke(null, new object[] { "MasterOut", value });
 
-        public void Tick(bool enabled)
+        /// <summary>开关变了，要记下来。</summary>
+        public Action Changed = () => { };
+
+        protected override void Turned()
+        {
+            failed = false;
+            next = retryAt = 0;
+            if (!On) Restore();
+            base.Turned();
+            if (On) Say(ResidentState.Waiting, Ready);
+            Changed();
+        }
+
+        /// <summary>每帧调用一次，半秒看一次。</summary>
+        public void Tick()
         {
             if (restoredAt > 0 && Clock.Now >= restoredAt)
             {
@@ -42,17 +64,19 @@ namespace AliceGearAssistant
                 }
                 catch (Exception e) { Log.Warn("无法核对音量：" + e.Message); }
             }
-            if (!enabled || failed) { Restore(); return; }
-            if (Clock.Now < next) return;
+            if (!On || failed || Clock.Now < next) return;
             next = Clock.Now + 0.5;
             try
             {
-                if (!api.Ok) throw new InvalidOperationException(api.Missing);
+                if (!api.Ok) throw new InvalidOperationException("游戏更新后找不到 " + api.Missing);
                 if (player.Get() == null) return;
-                using (var process = Process.GetCurrentProcess())
+                if (!Minimized())
                 {
-                    var window = process.MainWindowHandle;
-                    if (window == IntPtr.Zero || !IsIconic(window)) { Restore(); return; }
+                    Restore();
+                    attempts = 0;
+                    retryAt = 0;
+                    Say(ResidentState.Waiting, Ready);
+                    return;
                 }
                 if (read == null)
                 {
@@ -68,9 +92,19 @@ namespace AliceGearAssistant
                     if (previous.HasValue && !confirmed) Log.Info("游戏最小化，已确认游戏静音");
                     confirmed = true;
                     attempts = 0;
+                    Say(ResidentState.Working, "游戏最小化了，已静音");
                     return;
                 }
-                if (++attempts > 8) throw new InvalidOperationException("游戏混音总线未静音");
+                if (Clock.Now < retryAt) return;
+                if (++attempts > 8)
+                {
+                    // 载入资源时游戏会反复重设混音，这时压不下去，过一阵再来，不能就此放弃
+                    attempts = 0;
+                    retryAt = Clock.Now + 30;
+                    if (State != ResidentState.Blocked) Log.Warn("最小化静音暂时没生效，半分钟后再试");
+                    Say(ResidentState.Blocked, "暂时没能静音，半分钟后再试");
+                    return;
+                }
                 previous = current;
                 Write(0f);
             }
@@ -78,8 +112,20 @@ namespace AliceGearAssistant
             {
                 failed = true;
                 Restore();
+                Say(ResidentState.Blocked, "静音没生效：" + e.Message);
                 Log.Warn("最小化静音未生效：" + e.Message);
             }
+        }
+
+        /// <summary>找主窗口要枚举所有窗口，所以记住它，10 秒才重新找一次。</summary>
+        bool Minimized()
+        {
+            if (Clock.Now >= findWindowAt || !IsWindow(window))
+            {
+                findWindowAt = Clock.Now + 10;
+                using (var process = Process.GetCurrentProcess()) window = process.MainWindowHandle;
+            }
+            return window != IntPtr.Zero && IsIconic(window);
         }
 
         public void Restore()

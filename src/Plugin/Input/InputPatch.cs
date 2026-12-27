@@ -116,10 +116,12 @@ namespace AliceGearAssistant
             }
         }
 
-        /// <summary>切换页面后输入模块会重建，所以每次点击前都要装一遍。</summary>
+        /// <summary>切换页面后输入模块会重建，所以每次点击前都要装一遍。输入模块必须和 EventSystem 挂在一起，只有当前这个在处理点击，不用扫场景。</summary>
         public static void InstallOverride()
         {
-            foreach (var module in UnityEngine.Object.FindObjectsOfType<BaseInputModule>())
+            var system = EventSystem.current;
+            if (!system) return;
+            foreach (var module in system.GetComponents<BaseInputModule>())
             {
                 if (module.inputOverride is PointerBaseInput) continue;
                 var input = module.GetComponent<PointerBaseInput>();

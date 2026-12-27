@@ -23,7 +23,7 @@ namespace AliceGearAssistant
         public Func<long?> ReadGem = () => null;
         public Action<Round> Finished = _ => { };
 
-        const double StopGraceSeconds = 20, GoHomeSeconds = 1800;
+        const double StopGraceSeconds = 20, UndoSeconds = 30, GoHomeSeconds = 1800;
 
         readonly Dictionary<string, DailyTask> tasks;
         readonly Queue<DailyTask> queue = new Queue<DailyTask>();
@@ -34,17 +34,16 @@ namespace AliceGearAssistant
         double now, startedAt, deadline, stopDeadline;
         /// <summary>非 null 表示这一轮不再往下跑，内容是原因。</summary>
         string giveUp;
+        /// <summary>非 null 表示任务已经定了这样结束，正在收尾。</summary>
+        TaskEnd ending;
 
-        static bool stopping;
+        static bool stopping, undoing;
 
         public Runner(IEnumerable<DailyTask> all)
         {
             tasks = all.ToDictionary(t => t.Id);
-            stopping = false;
+            stopping = undoing = false;
         }
-
-        public bool MuteMinimized => Busy && !(options != null && options.TryGetValue("enter", out var opt)
-            && opt is Dictionary<string, object> map && map.TryGetValue("muteMinimized", out var value) && value is false);
 
         public bool Busy { get; private set; }
         public string State => !Busy ? "idle" : stopping ? "stopping" : "running";
@@ -71,7 +70,7 @@ namespace AliceGearAssistant
             Log.Info("开始：" + string.Join(" → ", ids.Select(id => tasks[id].Name)));
         }
 
-        /// <summary>请求停止。当前动作做完后停，20 秒还停不下来就强制放弃。</summary>
+        /// <summary>请求停止。当前动作做完后停，20 秒还停不下来就强制放弃。有收尾要做的，再多给 30 秒。</summary>
         public void Stop()
         {
             if (!Busy || stopping) return;
@@ -80,10 +79,10 @@ namespace AliceGearAssistant
             Log.Info("收到停止请求");
         }
 
-        /// <summary>界面操作在每个动作开始前调用。</summary>
+        /// <summary>界面操作在每个动作开始前调用。收尾时照做不误；常驻功能只在没有日常时动手，那时不会有停止请求。</summary>
         public static void ThrowIfStopping()
         {
-            if (stopping) throw new TaskEnd(Outcome.Skipped, "按要求停止");
+            if (stopping && !undoing) throw new TaskEnd(Outcome.Skipped, "按要求停止");
         }
 
         public void Tick(double time)
@@ -99,30 +98,47 @@ namespace AliceGearAssistant
             }
             if (flow == null) { Next(); return; }
 
-            if (stopping && now > stopDeadline) { End(Outcome.Skipped, $"按要求停止，停在「{Current.CurrentStep}」"); return; }
-            if (!stopping && now > deadline) { End(Outcome.Failed, $"时间太长还没做完，停在「{Current.CurrentStep}」"); return; }
+            if (ending == null && stopping && now > stopDeadline) { Leave(new TaskEnd(Outcome.Skipped, $"按要求停止，停在「{Current.CurrentStep}」")); return; }
+            if ((ending != null || !stopping) && now > deadline) { Leave(TaskEnd.Failed($"时间太长还没做完，停在「{Current.CurrentStep}」")); return; }
             try
             {
                 var trouble = Trouble();
                 if (trouble != null)
                 {
                     giveUp = giveUp ?? "游戏弹着报错框，没有执行";
+                    // 报错框挡着，什么收尾都做不了
+                    Current.Undo = null;
                     throw trouble;
                 }
                 flow.Tick(now);
             }
             catch (TaskEnd e)
             {
-                End(e.Outcome, e.Message, e.Restart);
+                Leave(e);
                 return;
             }
             catch (Exception e)
             {
                 Log.Error(e.ToString());
-                End(Outcome.Failed, $"程序出错，停在「{Current.CurrentStep}」：{e.Message}");
+                Leave(TaskEnd.Failed($"程序出错，停在「{Current.CurrentStep}」：{e.Message}"));
                 return;
             }
-            if (flow.Done) End(Current.Outcome, Current.Detail);
+            if (!flow.Done) return;
+            if (ending != null) End(ending.Outcome, ending.Message + Current.UndoNote, ending.Restart);
+            else End(Current.Outcome, Current.Detail);
+        }
+
+        /// <summary>任务要提前结束。有收尾动作的先收尾，收不成就在说明里写上，不改原来的结果。</summary>
+        void Leave(TaskEnd why)
+        {
+            if (ending != null) { End(ending.Outcome, $"{ending.Message}。收尾没做完：{why.Message}", ending.Restart || why.Restart); return; }
+            var undo = Current.Undo;
+            if (undo == null) { End(why.Outcome, why.Message, why.Restart); return; }
+            flow.Dispose();
+            ending = why;
+            undoing = true;
+            deadline = now + UndoSeconds;
+            flow = new Flow(undo());
         }
 
         string CheckGem()
@@ -168,6 +184,8 @@ namespace AliceGearAssistant
         {
             flow?.Dispose();
             flow = null;
+            ending = null;
+            undoing = false;
             Cleanup();
             var ok = outcome == Outcome.Done || outcome == Outcome.Nothing;
             Round.Results.Add(new TaskResult

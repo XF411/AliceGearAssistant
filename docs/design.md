@@ -21,6 +21,9 @@
 - `Safety/`：黑名单窗口和按钮，启动时逐个核对，有一个对不上就停用全部任务；运行中每帧比对付费货币余额，减少或读不到就立刻停掉整轮。
 - `Tasks/`：任务，每个都能单独运行（运行器会先把游戏带回主页）。写法见 [writing-tasks.md](writing-tasks.md)。
   运行器每帧看有没有报错框，一出现就结束当前任务和整轮，不等任务自己超时。
+  任务留了收尾动作（`ctx.Undo`，比如解散自己建的房间）时，中途结束前先收尾，最多 30 秒。付费货币变少或弹了报错框就不收尾，立刻停。
+- `Resident/`：常驻功能，见下面“常驻功能”一节。
+- 全场景查找（`Ui.Find`、`Ui.FindAll`）很慢，同一帧同一种只查一次。战斗里用到的对象都直接问游戏自己记着的（`GameState.Battle`、`Combat`），一次也不查。
 - `Server/`：只监听 `127.0.0.1`。
 
 ## 插件与启动器的接口
@@ -32,16 +35,21 @@
 
 | 请求 | 内容 |
 |---|---|
-| `GET /status` | `{"state":"idle|running|stopping","page":"…","scene":"…","loggedIn":bool,"current":{"task":"…","step":"…","startedAt":"ISO8601"}|null,"queue":["id"],"results":[Result],"selfCheck":[{"name":"…","ok":bool,"detail":"…"}]}` |
+| `GET /status` | `{"state":"idle|running|stopping","page":"…","scene":"…","loggedIn":bool,"current":{"task":"…","step":"…","startedAt":"ISO8601"}|null,"queue":["id"],"results":[Result],"selfCheck":[{"name":"…","ok":bool,"detail":"…"}],"resident":Resident}` |
 | `GET /tasks` | `[{"id":"…","name":"中文名","desc":"…","defaultOn":bool}]` |
 | `GET /log?after=N` | `{"next":N,"lines":[{"n":int,"time":"…","level":"info|warn|error","text":"…"}]}` |
 | `POST /run` | `{"tasks":["id"],"options":{"任务id":{"选项名":值}}}`，按给出的顺序跑，同一任务可以出现多次。忙时返回 409。成功返回 `{"ok":true}`，下同 |
-| `POST /stop` | 当前动作收尾后停，20 秒还停不下来就强制放弃 |
+| `POST /stop` | 当前动作收尾后停，20 秒还停不下来就强制放弃。单人联机要解散自己的房间，再多给 30 秒 |
+| `POST /resident` | `{"analyze":bool,"battle":bool,"mute":bool}`，只改带了的键，不认识的键不管，日常在跑时也能改。返回 `Resident`。有一个值不是布尔就 400，全都不改 |
 | `POST /quit` | 空闲时正常退出游戏，忙时返回 409 |
 
 `Result`：`{"task":"…","status":"见上","detail":"中文说明","startedAt":"…","seconds":float,"restart":bool}`。
 `restart`（默认 false）：重启游戏后能接着跑。弹了断线、登录过期、数据换版本这类报错框，或者卡在标题、载入没有进展时是 true。启动器看到它，会关掉游戏重开，从这一项继续。维护、条款、账号异常、标题画面要求强制更新这些不写 true。
 `status` 里的 `results` 是正在跑的或最近一轮的。
+
+`Resident`：`{"analyze":{"on":bool,"state":"…","detail":"中文说明"},"battle":{…},"mute":{…}}`。
+`state`：`off` 关着；`waiting` 开着，在等条件；`working` 正在动手；`paused` 被日常或玩家占着，先让开；`blocked` 要人处理，`detail` 写原因。
+对停在 `blocked` 的功能再发一次 `true`，会让它重新来过。
 
 每轮结束写 `runtime/results/<yyyyMMdd>-<序号>.json`：
 `{"startedAt":"…","finishedAt":"…","results":[Result],"gem":{"before":int|null,"after":int|null},"dailyMissions":[{"type":"daily|event","id":uint,"text":"游戏里的说明","progress":0~1,"goal":int,"endAt":Unix秒,"status":0|1|2}]|null}`。
@@ -53,7 +61,6 @@
 |---|---|---|
 | `enter.followGuides` | true | 主页有新解锁功能的引导时，自动跟着走完 |
 | `enter.fullDownload` | false | 标题阶段问要不要现在下载全部资源时选“是” |
-| `enter.muteMinimized` | true | 任意任务运行时，游戏最小化后暂时静音，退出任务或还原窗口恢复 |
 | `private_multi.evenIfFull` | true | 允许已识别的资源溢出警告，其他提示停下 |
 | `auto_battle.stage` | 空 | 旧版参数，非空时停下提示清除，不再打主线 |
 | `auto_battle.regularBattle` | false | 每日票耗尽后，按未通关列表普通出击，使用游戏内单人支援，战败核对放弃提示后退出，不重试或续关 |
@@ -61,6 +68,20 @@
 | `auto_battle.evenIfFull` | true | 金币、贝壳等到了持有上限也继续打，超出的会丢掉；关掉就停下报告 |
 | `story.stages` | 10 | 推主线最多推几关 |
 | `story.skipStory` | true | 剧情用官方的跳过按钮；关掉就一句一句点过去 |
+
+## 常驻功能
+
+随时能开关，不占日常的位置。和日常共用一个虚拟指针，所以日常一开始，它们在同一帧就让开。保护和日常一样：动手期间每帧比对付费货币余额，弹了报错框就停，有时限。
+玩家的鼠标键盘直接读 `UnityEngine.Input`。替身只换进了游戏的类，所以不会把虚拟指针当成玩家。
+
+- **循环解析 `analyze`**：每 2 秒看一次账号数据里各槽充好的时间和贝壳数（`UserStatus.analyzeSlots`、`itemList`，登录时就有，解析后游戏会更新），等待时不开窗。有空槽、有贝壳，并且在主页、没有窗口和引导、日常没在跑、玩家没在操作（没有焦点，或 10 秒没动鼠标键盘）时，才开窗放一批再关窗，规则同 `analyze`。
+  动手途中玩家点了鼠标或键盘就让开，一分钟后再来，先收掉自己留下的窗。开了窗却没得放，或者维护中，十分钟后再试。读不到槽时半小时开窗看一次。
+  点了没反应、超时、余额变少这类问题停在 `blocked`，不自己重试。没有总时长上限。
+- **战斗辅助 `battle`**：进入主线、活动、调查的单人战斗后自动开始，Ctrl+F8 切换同一个开关。正在打的时候点鼠标，这一场就交给玩家，下一场照常；在关弹窗或跳演出时点的不算。不选关、不点结算、不重试、不续关，不用于联机和指挥官模式。
+  状态一秒看 5 次，弹了失败窗、教学提示或暂停菜单 0.2 秒内停手，每次按下前再核对一遍。没有动作的帧不做任何全场景查找。每场结束在日志里写一行耗时和查找次数。
+- **最小化静音 `mute`**：和有没有任务无关，默认开。插件把设置记在 `runtime/resident.json`，不开启动器也有效。另外两个不记，由启动器连上后发过来。
+
+汉化插件会按名字读插件类的私有字段 `runner`、`resident` 和它们的公开属性 `Busy`，为真时藏起自己的窗口。改名要两边一起改。
 
 ## 启动器
 
@@ -95,20 +116,21 @@
 
 登录奖励和ギアオク在日本时间 15:00 换日，每日任务在日本时间 0:00 到期（实测接口返回的 `endAt`）。定时时应考虑任务时长，避免跨过重置点。顺序：
 
-`enter`（进主页并清弹窗）→ `inbox` → `free_gacha`（只点 `freePlayBtn_`）→ `gear_shop_free` → `analyze` → `auto_battle`（曜日活动）→ `private_multi` → `analyze` → `story` → `analyze_loop` → `beginner_claim` → `mission_claim` → `inbox` → `verify`（读每日任务数据，逐条列出没完成的和原因）。
+`enter`（进主页并清弹窗）→ `inbox` → `free_gacha`（只点 `freePlayBtn_`）→ `gear_shop_free` → `analyze` → `auto_battle`（曜日活动）→ `private_multi` → `analyze` → `story` → `beginner_claim` → `mission_claim` → `inbox` → `verify`（读每日任务数据，逐条列出没完成的和原因）。
 
-其中 `private_multi`、`story` 和 `analyze_loop` 默认关闭。开启循环解析时，在等待之前先执行一遍已勾选的 `beginner_claim`、`mission_claim`、`inbox`，以免战斗奖励被长等待拖过重置时间。显式传入的任务序列保留调用方顺序。
+其中 `private_multi` 和 `story` 默认关闭。显式传入的任务序列保留调用方顺序。
 
 - `beginner_claim`、`mission_claim`：领了会超过持有上限的不领，列在结果里。
 - `free_gacha`：要自己选奖励的、能反复重抽的、在合集里的免费选拔不抽，提示手动。
-- `analyze` 优先同星凑满，第一次选快的，第二次选久的。提交后同时检查结果窗和库存。可选 `analyze_loop` 每两秒检查一次空槽，等待期间每分钟报进度，支持停止。
+- `analyze` 优先同星凑满，第一次选快的，第二次选久的。提交后同时检查结果窗和库存。
 - `auto_battle` 从特别任务列表识别常规组。总表没有各关进度，因此依次进组读一次，保留最后一页。用关卡消息键识别难度，排除已通关、未开放、过期、武器不符的关卡。指挥官模式还要满足游戏的委托条件，需先通关的绝不自动重刷，需先游玩的只接受已玩未过。
 - 跨组按难度从高到低分配每日票，同难度先选能兼顾未完成每日武器的编队。分配和执行分开，优先把当前页获分配的同武器关卡合成一批，每关一场。只在有出击目标时切页，切页重读校验，不能靠反复切页找难度。每日票耗尽且开了普通补关才按组从易到难逐关普通出击。
 - 出发前按顺序核对游戏实际队列、票种、余票和编队。只接受每日票。连打中断后，扣票数必须与本批从首关连续通关的数量相等，才按剩余票重算。普通出击逐场核实，通关未满星仍报待处理，任务页的指定武器进度由最后的每日核对独立确认。
 - 启动器等待或重启时、插件安排新出击时都检查日本时间零点和 15 点两个边界。跨界不再沿用旧出击计划。出击和建房在实际按下前复验，容量、战败放弃和解散私房只确认已核对过的同一对话框。
-- `private_multi` 仅选当日协力。权限序号 2，对应随机和好友匹配均关闭。检查本人房主、实际人数、所选关卡，单人作战后解散自己的房间，每次回任务页确认计数精确加一。
+- `private_multi` 先读任务页，得到还差几次，再从当日协力里选推荐等级最高的一档，建权限序号 2（随机和好友匹配均关闭）的房间，在同一间房连打到够，解散后回任务页核对一次。每把按下准备前都核对本人房主、实际人数、所选关卡和刷新点。
+  输了就解散，换低一档，不再往上试。最低一档也输、赢了次数却没涨、次数对不上或总共打满 10 把，都停下写明原因。输的算不算次数以任务页为准。
+  两把之间收到停止请求，或者中途出问题时，先解散自己的房间再结束。战斗中没有退出的办法，会提示玩家打完后手动解散。
 - `verify` 有未完成或未领取项、无法读到任务列表均报 `blocked`。活动、强化等只列出交给玩家处理。
-- Ctrl+F8 在日常空闲时切换当前单人战斗辅助。活动、调查、主线有独立类型白名单，联机、官方自动战斗、结算和失败窗口不接管。
 
 
 ## 复核后补充的要求

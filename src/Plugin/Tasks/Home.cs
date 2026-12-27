@@ -25,7 +25,6 @@ namespace AliceGearAssistant
         static readonly GameMember menuButton = MenuButton.Member("button_");
         static readonly GameType Footer = Api.Type("Common.PageLayout.PageFooter");
         static readonly GameMember footerHome = Footer.Member("homeBtn_");
-        static readonly GameType Battle = Api.Type("Battle");
 
         /// <summary>解锁标志、引导走完的标志、中文名。前者有后者没有时，主页会强制引导。</summary>
         static readonly string[][] guides =
@@ -101,7 +100,7 @@ namespace AliceGearAssistant
                 var fresh = !GameState.LoggedIn;
                 yield return Login(ctx);
                 if (fresh) pageSince = Clock.Now;
-                if (Ui.Find(Battle)) throw TaskEnd.Blocked("正在战斗中，等打完再运行");
+                if (GameState.Battle) throw TaskEnd.Blocked("正在战斗中，等打完再运行");
 
                 var page = GameState.PageName;
                 if (page != lastPage) { lastPage = page; pageSince = Clock.Now; }

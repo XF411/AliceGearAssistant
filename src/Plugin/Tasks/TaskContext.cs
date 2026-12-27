@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 
@@ -17,9 +18,18 @@ namespace AliceGearAssistant
         public Outcome Outcome { get; private set; } = Outcome.Failed;
         public string Detail { get; private set; } = "任务结束了，但没有报告结果";
 
-        public TaskContext(DailyTask task, Round round, Dictionary<string, object> options)
+        /// <summary>任务中途结束（出问题、超时、按要求停止）时要先做的收尾，比如解散自己建的房间。没有就是 null。最多 30 秒，期间不理会停止请求。</summary>
+        public Func<IEnumerator> Undo;
+        /// <summary>收尾做成了什么，接在结果说明后面。</summary>
+        public string UndoNote = "";
+
+        readonly string name;
+
+        /// <summary>name：日志里用的名字，默认是任务名。常驻功能借用任务的步骤时另起一个。</summary>
+        public TaskContext(DailyTask task, Round round, Dictionary<string, object> options, string name = null)
         {
             Task = task;
+            this.name = name ?? task.Name;
             Round = round;
             this.options = options;
         }
@@ -29,11 +39,11 @@ namespace AliceGearAssistant
         {
             if (CurrentStep == text) return;
             CurrentStep = text;
-            Log.Info($"[{Task.Name}] {text}");
+            Info(text);
         }
 
-        public void Info(string text) => Log.Info($"[{Task.Name}] {text}");
-        public void Warn(string text) => Log.Warn($"[{Task.Name}] {text}");
+        public void Info(string text) => Log.Info($"[{name}] {text}");
+        public void Warn(string text) => Log.Warn($"[{name}] {text}");
 
         /// <summary>报告结果。只有确认生效了才报 Done。</summary>
         public void Finish(Outcome outcome, string detail)

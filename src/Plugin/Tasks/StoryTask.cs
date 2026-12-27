@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using UnityEngine;
 
 namespace AliceGearAssistant
@@ -54,15 +53,6 @@ namespace AliceGearAssistant
         static readonly GameMember imageChoices = ImageChoices.Member("commandList_");
         static readonly GameMember imageButton = api.Type("Scenario.CustomCommandSelector+Command").Member("button");
 
-        static readonly GameType Battle = api.Type("Battle");
-        static readonly GameMember inAction = Battle.Member("IsInAction");
-        static readonly GameMember inputOpen = Battle.Member("IsEnablePlayerInput");
-        static readonly GameMember inDemo = Battle.Member("IsDemo");
-        static readonly GameType BattleUi = api.Type("BattleUI.BattleUICtrl");
-        static readonly GameMember skills = BattleUi.Member("skillButtonList");
-        static readonly GameType Skill = api.Type("BattleUI.UISkillButton");
-        static readonly GameMember skillReady = Skill.Member("IsEnableAction");
-        static readonly GameMember skillButton = Skill.Member("button_");
         static readonly GameType Failed = api.Type("BattleUI.Fx.BattleFailed");
         static readonly GameMember retry = Failed.Member("retryBtn_");
         static readonly GameMember retire = Failed.Member("retireBtn_");
@@ -82,7 +72,7 @@ namespace AliceGearAssistant
         /// <summary>主页有新功能引导时也要能开始，所以自己走到主页。</summary>
         public override bool StartsAtHome => false;
         public override float TimeoutSeconds => 4 * 3600;
-        public override ApiGroup[] Needs => new[] { api, Quest.Api, ScrollList.Api, CapacityWarning.Api };
+        public override ApiGroup[] Needs => new[] { api, Quest.Api, ScrollList.Api, CapacityWarning.Api, Combat.Api };
 
         public override IEnumerator Run(TaskContext ctx)
         {
@@ -227,7 +217,7 @@ namespace AliceGearAssistant
         static IEnumerator Depart(TaskContext ctx)
         {
             yield return SelectSupporter();
-            bool Left() => Ui.Find(Battle) || !Briefing.Is(GameState.SubPage);
+            bool Left() => GameState.Battle || !Briefing.Is(GameState.SubPage);
             yield return Ui.Click("出击", () => submit.Get<Component>(GameState.SubPage), () => Windows.Top() != null || Left(), once: true);
             while (!Left())
             {
@@ -244,7 +234,7 @@ namespace AliceGearAssistant
 
         static IEnumerator Fight(TaskContext ctx, string name)
         {
-            yield return Ui.Wait("战斗载入", () => Ui.Find(Battle) || Quest.OnResult, 180);
+            yield return Ui.Wait("战斗载入", () => GameState.Battle || Quest.OnResult, 180);
             ctx.Step("战斗：" + name);
             double start = Clock.Now, acted = Clock.Now;
             var retried = false;
@@ -254,7 +244,7 @@ namespace AliceGearAssistant
                 if (Clock.Now - start > 1500) throw TaskEnd.Failed(name + " 打了 25 分钟还没完");
                 // 战斗中途弹的教学图、提示，不关掉打不下去；续关窗也只会点取消
                 if (Windows.Top() != null) { yield return Windows.CloseTop(); continue; }
-                if (Ui.Find(Failed) is Component window)
+                if (Combat.Failed is Component window)
                 {
                     // 没通关过的主线，重来时游戏会把敌人减半。旁边的续关要花付费货币，在禁止名单里
                     var what = retried ? "放弃这一关" : "重来一次";
@@ -265,77 +255,22 @@ namespace AliceGearAssistant
                     retried = true;
                     continue;
                 }
-                if (!(Blank() is Vector2 blank)) { yield return 0.3f; continue; }
-                if (!CanAct)
+                if (!(Combat.Blank() is Vector2 blank)) { yield return 0.3f; continue; }
+                if (!Combat.CanAct)
                 {
                     // 演出和载入时等着；等久了点一下，战斗里的对话要点才往下走
-                    if (Clock.Now - acted > 4 && Ui.Find(Battle)) { yield return Ui.TapPoint(blank); acted = Clock.Now - 3; }
+                    if (Clock.Now - acted > 4 && GameState.Battle) { yield return Ui.TapPoint(blank); acted = Clock.Now - 3; }
                     yield return 0.3f;
                     continue;
                 }
 
                 turn++;
                 acted = Clock.Now;
-                yield return CombatTurn(turn);
+                yield return Combat.Turn(turn);
             }
             var won = isCleared.Get<bool>(battleResult.Get(user.Get()));
             yield return Quest.LeaveResult(ctx, guides: true);
             if (!won) throw TaskEnd.Failed(name + " 重来一次还是打不过，已经放弃。升级或换装备后再推");
-        }
-
-        /// <summary>轮到玩家操作。战斗刚载入时里面的东西还没建好，读不到就当不能操作。</summary>
-        internal static ApiGroup CombatApi => api;
-
-        internal static IEnumerator CombatTurn(int turn, bool single = false)
-        {
-            if (!(Blank() is Vector2 blank)) { yield return 0.2f; yield break; }
-            for (var i = 0; i < (single ? 3 : 6) && CanAct && !Ui.TopAt(blank); i++)
-            {
-                yield return Ui.TapPoint(blank);
-                yield return 0.1f;
-            }
-            var ready = ReadySkills();
-            if (ready.Count > 0 && CanAct) yield return Ui.TapPoint(Ui.ScreenRect((RectTransform)ready[turn % ready.Count].transform).center, 0.08f);
-            // 单人补关先使用装备技能，再叫出已选的支援角色。协力不走这个入口。
-            if (single && CanAct && WeekdayBattle.SupportButton() is Component call)
-            {
-                yield return Ui.TapPoint(Ui.ScreenRect((RectTransform)call.transform).center, 0.1f);
-                if (WeekdayBattle.SupportButton() == null) Log.Info("单人支援已响应");
-            }
-            // 单人连着横移几次再换边，避免立刻折返撞上上一波子弹。
-            if ((single || turn % 5 == 0) && CanAct && !Ui.TopAt(blank))
-            {
-                bool right = single ? (turn - 1) / 3 % 2 == 0 : turn % 10 == 0;
-                var delta = new Vector2(Screen.width * (right ? 0.09f : -0.09f), Screen.height * (single ? 0.04f : 0.03f));
-                yield return Ui.Drag(blank, blank + delta, 0.15f, single ? 0.55f : 0.4f);
-            }
-        }
-
-        internal static bool CanAct
-        {
-            get
-            {
-                try { return Ui.Find(Battle) is Component b && inAction.Get<bool>(b) && inputOpen.Get<bool>(b) && !inDemo.Get<bool>(b) && !Ui.Find(Failed); }
-                catch (TargetInvocationException) { return false; }
-            }
-        }
-
-        /// <summary>战场上没有界面盖着的一点。点在界面上不会开火。</summary>
-        static Vector2? Blank()
-        {
-            foreach (var p in new[] { (0.6f, 0.55f), (0.5f, 0.6f), (0.4f, 0.55f), (0.5f, 0.45f), (0.7f, 0.6f), (0.3f, 0.6f) })
-            {
-                var point = new Vector2(Screen.width * p.Item1, Screen.height * p.Item2);
-                if (!Ui.TopAt(point)) return point;
-            }
-            return null;
-        }
-
-        static List<Component> ReadySkills()
-        {
-            var ui = Ui.Find(BattleUi);
-            return !ui ? new List<Component>() : skills.Get<IEnumerable>(ui).Cast<object>()
-                .Where(s => !GameMember.Dead(s) && skillReady.Get<bool>(s)).Select(s => skillButton.Get<Component>(s)).Where(Ui.Clickable).ToList();
         }
     }
 }

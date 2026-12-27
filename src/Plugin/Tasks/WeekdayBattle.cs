@@ -25,9 +25,6 @@ namespace AliceGearAssistant
         static readonly GameMember prev = Briefing.Member("partyPrevBtn_");
         static readonly GameMember next = Briefing.Member("partyNextBtn_");
         static readonly GameMember submit = Briefing.Member("submitButton_");
-        static readonly GameType Battle = Api.Type("Battle");
-        static readonly GameMember online = Battle.Member("IsOnlineMode");
-        static readonly GameMember commander = Battle.Member("IsAutoBattleStyle");
         static readonly GameType Failed = Api.Type("BattleUI.Fx.BattleFailed");
 
         static readonly GameMember retire = Failed.Member("retireBtn_");
@@ -37,17 +34,6 @@ namespace AliceGearAssistant
         static readonly GameMember level = Api.Type("UserData.LvData").Member("Lv");
 
         public static int Level(object support) => support == null ? 0 : level.Get<short>(levels.Get(character.Get(support)));
-
-        static readonly GameType Support = Api.Type("BattleUI.UnitIcons.BtnReserveSupporter");
-        static readonly GameMember call = Support.Member("btn_");
-        static readonly GameMember enabled = Support.Member("onRoot_");
-
-        public static Component SupportButton()
-        {
-            if (!Api.Ok || !(Ui.Find(Support) is Component supporter)) return null;
-            var button = call.Get<Component>(supporter);
-            return enabled.Get<GameObject>(supporter).activeInHierarchy && Ui.Clickable(button) ? button : null;
-        }
 
         static Component Page => GameState.SubPage;
 
@@ -69,7 +55,7 @@ namespace AliceGearAssistant
 
         public static IEnumerator Play(TaskContext ctx, Weekday stage, List<DailyMission> missions, BattleWindow window, Action lostBattle)
         {
-            if (!Api.Ok || !StoryTask.CombatApi.Ok) throw TaskEnd.Blocked("普通出击自检未通过，未补关");
+            if (!Api.Ok || !Combat.Api.Ok) throw TaskEnd.Blocked("普通出击自检未通过，未补关");
             var selected = new[] { stage };
             window.CheckStages(selected);
             yield return Weekday.OpenStage(stage.Id, () => Briefing.Is(Page));
@@ -102,7 +88,7 @@ namespace AliceGearAssistant
                 ctx.Warn("超过容量的奖励将丢失：" + Windows.Text(dialog));
                 yield return Windows.ConfirmChecked("允许容量溢出", dialog, Validate);
             }
-            yield return Ui.Wait("载入单人战斗", () => Ui.Find(Battle) || Quest.OnResult, 150);
+            yield return Ui.Wait("载入单人战斗", () => GameState.Battle || Quest.OnResult, 150);
             var start = Clock.Now;
             var turn = 0;
             bool lost = false;
@@ -110,7 +96,7 @@ namespace AliceGearAssistant
             while (!Quest.OnResult)
             {
                 Runner.ThrowIfStopping();
-                if (!lost && Ui.Find(Failed) is Component failure)
+                if (!lost && Combat.Failed is Component failure)
                 {
                     ctx.Step("普通战斗失败，放弃本场，不花费续关");
                     yield return Ui.Click("放弃失败场次", () => retire.Get<Component>(failure), () => Windows.Has(Windows.Dialog), once: true);
@@ -125,10 +111,10 @@ namespace AliceGearAssistant
                     continue;
                 }
                 if (Clock.Now - start > 600) throw TaskEnd.Failed("普通出击 10 分钟未见结算，已停手");
-                if (Ui.Find(Battle) is Component b && StoryTask.CanAct && Windows.Top() == null)
+                if (Combat.CanAct && !Windows.Any)
                 {
-                    if (online.Get<bool>(b) || commander.Get<bool>(b)) throw TaskEnd.Blocked("不是普通单人战斗，停止操作");
-                    yield return StoryTask.CombatTurn(++turn, single: true);
+                    if (Combat.Online || Combat.Commander) throw TaskEnd.Blocked("不是普通单人战斗，停止操作");
+                    yield return Combat.Turn(++turn, single: true);
                 }
                 else yield return 0.25f;
             }

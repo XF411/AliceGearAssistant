@@ -36,7 +36,8 @@ namespace AliceGearAssistant
         public static List<object> Chapters() => ScrollList.Items(chapterList.Get(Page));
         public static List<object> Stages() => ScrollList.Items(stageList.Get(Page));
 
-        public static bool OnResult => ScorePage.Is(Page) || RewardPage.Is(Page);
+        /// <summary>战斗销毁以后才会有结算页，还在打就不用去找。</summary>
+        public static bool OnResult => !GameState.Battle && (ScorePage.Is(Page) || RewardPage.Is(Page));
 
         /// <summary>从主页打开主线任务。</summary>
         public static IEnumerator Open()
