@@ -236,10 +236,12 @@ namespace AliceGearAssistant.Launcher.Tests
             Shot("常驻");
             Find<CheckBox>(window).First(c => c.IsVisible && c.DataContext == Row("battle")).IsChecked = false;
             Until("在这边关，只发改的那个", () => Row("battle").State == "off" && File.ReadAllLines(sent).Last() == "{\"battle\":false}", 5);
-            File.WriteAllText(Path.Combine(root, "blocked"), "贝壳背包满了，放不进新的。整理以后再打开");
-            Until("要人处理的写明原因，也显示在提示条上", () => Row("analyze").State == "blocked" && model.SayTitle == "循环解析停下了" && model.SayText.Contains("贝壳背包满了"), 5);
+            File.WriteAllText(Path.Combine(root, "blocked"), "没能选中贝壳");
+            Until("要人处理的写明原因，也显示在提示条上", () => Row("analyze").State == "blocked" && model.SayTitle == "循环解析停下了" && model.SayText.Contains("没能选中贝壳"), 5);
             Shot("常驻-要处理");
             File.Delete(Path.Combine(root, "blocked"));
+            foreach (var on in new[] { false, true }) { Find<CheckBox>(window).First(c => c.IsVisible && c.DataContext == Row("analyze")).IsChecked = on; Wait(0.3); }
+            Until("关掉再打开就重新来过，提示条也收起来", () => Row("analyze").State == "waiting" && !model.HasNotice, 5);
             Click("开始");
             Until("日常在跑时写着先让开", () => Row("analyze").State == "paused" && model.IsRunning, 15);
             Until("跑完接着等", () => !model.IsRunning && Row("analyze").State == "waiting", 40);

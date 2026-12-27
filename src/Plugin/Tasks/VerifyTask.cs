@@ -55,7 +55,7 @@ namespace AliceGearAssistant
         static TaskResult By(DailyMission m, Round round)
         {
             var task = m.Type == DailyMission.Kind.Weapon ? "auto_battle" : m.Type == DailyMission.Kind.Analyze ? "analyze" : m.Type == DailyMission.Kind.Multi ? "private_multi" : null;
-            return round.Results.LastOrDefault(r => r.Task == task || (task == "analyze" && r.Task == "analyze_loop"));
+            return round.Results.LastOrDefault(r => r.Task == task);
         }
     }
 }

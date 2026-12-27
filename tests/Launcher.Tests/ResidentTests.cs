@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -8,7 +9,10 @@ using System.Threading.Tasks;
 
 namespace AliceGearAssistant.Launcher.Tests
 {
-    /// <summary>常驻开关和游戏里保持一致。对面是本机上一个假接口，不开游戏也不开窗口。</summary>
+    /// <summary>
+    /// 常驻开关和游戏里保持一致。Run 对着本机上一个假接口，专演没响应、报错、慢回复，不开游戏也不开窗口。
+    /// Wire 对着假游戏里插件真正的接口，核对两边写的名字、状态、默认值和错误码是同一套。
+    /// </summary>
     static class ResidentTests
     {
         /// <summary>只有 /status 和 /resident 的假插件。</summary>
@@ -188,6 +192,89 @@ namespace AliceGearAssistant.Launcher.Tests
                 sync.Follow(new Snapshot());
                 Check("旧游戏关掉后提示就没了", !sync.TooOld && sync.Problem == null);
             }
+        }
+
+        public static void Wire(string root, Action<string> fresh, Action stop)
+        {
+            fresh("normal");
+            // 从旧设置开始：勾过循环解析，关掉过静音
+            Directory.CreateDirectory(Settings.LocalDir);
+            File.WriteAllText(Path.Combine(Settings.LocalDir, "settings.json"), "{\"gameDir\":" + Json.Write(root) + ",\"tasks\":{\"analyze_loop\":true},\"options\":{\"enter\":{\"muteMinimized\":false}}}");
+            CommandLine.Wait(async () => { await Wire(root); return 0; });
+            stop();
+        }
+
+        static async Task Wire(string root)
+        {
+            var settings = Settings.Load();
+            var log = new Journal("-test");
+            var sync = new ResidentSync(settings, log, settings.Save);
+            var rows = settings.Resident.Keys.ToDictionary(k => k, k => new ResidentItem(sync, k, k, "", k, ""));
+            var labels = new Dictionary<string, string>();
+            var link = new GameLink(settings.Folder, log) { IntervalMs = 50 };
+            Dictionary<string, ResidentState> before = null;
+            link.Updated += () =>
+            {
+                // 第一眼先不发，看插件自己的默认值
+                if (link.Now.State != LinkState.Ready) return;
+                if (before == null) { before = link.Now.Status.Resident; return; }
+                sync.Follow(link.Now);
+                foreach (var row in rows.Values) { row.Update(link.Now.State); if (row.State.Length > 0) labels[row.State] = row.Label; }
+            };
+            var done = false;
+            var watching = link.Watch(() => done);
+            string Now() => string.Join(",", rows.Values.Select(r => $"{r.Key}={r.On}:{r.State}:{r.Detail}"));
+            async Task Until(string what, Func<bool> ok)
+            {
+                for (var clock = Stopwatch.StartNew(); !ok() && clock.Elapsed.TotalSeconds < 15;) await Task.Delay(20);
+                Check("真接口：" + what, ok(), Now());
+            }
+            void Touch(string name, string text = "") => File.WriteAllText(Path.Combine(root, name), text);
+            List<string> Posts() => File.Exists(Path.Combine(root, "resident.log")) ? File.ReadAllLines(Path.Combine(root, "resident.log")).ToList() : new List<string>();
+
+            Process.Start(new ProcessStartInfo(Path.Combine(root, "alice_main.exe")) { UseShellExecute = false, WorkingDirectory = root }).Dispose();
+            await Until("连上", () => before != null);
+            var defaults = new Settings().Resident;
+            Check("真接口：两边的开关名字和默认值一样", before.Count == defaults.Count && defaults.All(d => before.TryGetValue(d.Key, out var r) && Equals(r.On, d.Value) && r.Detail.Length > 0), string.Join(",", before.Select(b => b.Key + "=" + b.Value.On)));
+            await Until("旧设置里的两项送到游戏里", () => rows["analyze"].State == "waiting" && rows["battle"].State == "off" && rows["mute"].State == "off");
+            Check("真接口：只发一次", Posts().Count == 1, string.Join("|", Posts()));
+            Check("真接口：说明是插件写的原话", rows["analyze"].Detail == "还有 3 个贝壳，约 40 分钟后有空槽", Now());
+
+            Touch("hotkey");
+            await Until("按 Ctrl+F8 打开，启动器跟着开", () => rows["battle"].On && rows["battle"].State == "waiting");
+            Check("真接口：跟着改的存下来，不再发回去", Settings.Load().Resident["battle"] is true && Posts().Count == 1, string.Join("|", Posts()));
+            Touch("fight");
+            await Until("战斗里是正在动手", () => rows["battle"].State == "working");
+            Touch("hotkey");
+            await Until("战斗里按 Ctrl+F8 关掉，启动器跟着关", () => !rows["battle"].On && rows["battle"].State == "off");
+            sync.Switch("battle", true);
+            await Until("在启动器里再打开，这一场接着打", () => rows["battle"].State == "working");
+
+            Touch("shell");
+            await Until("有空槽就动手", () => rows["analyze"].State == "working" && rows["analyze"].Detail == "解析 1 个贝壳");
+            sync.Switch("analyze", false);
+            await Until("放到一半关掉，显示已关闭", () => rows["analyze"].State == "off" && !File.Exists(Path.Combine(root, "shell")));
+            Touch("blocked", "解析窗打不开");
+            sync.Switch("analyze", true);
+            await Until("要人处理时写明原因和怎么恢复", () => rows["analyze"].State == "blocked" && rows["analyze"].Detail.StartsWith("解析窗打不开") && rows["analyze"].Detail.Contains("关掉再打开"));
+            File.Delete(Path.Combine(root, "blocked"));
+            sync.Switch("analyze", false);
+            sync.Switch("analyze", true);
+            await Until("关掉再打开就重新来过", () => rows["analyze"].State == "waiting");
+
+            var client = link.Now.Client;
+            // 循环解析两秒才看一次，要跑得比这久
+            await client.Run(new[] { "enter", "inbox", "mission_claim", "free_gacha", "analyze", "extra", "verify" }, null);
+            await Until("日常在跑时都先让开", () => rows["analyze"].State == "paused" && rows["battle"].State == "paused");
+            await Until("日常跑完接着来", () => rows["analyze"].State == "waiting" && rows["battle"].State == "working");
+            Check("真接口：五种状态启动器都认得", labels.Keys.OrderBy(k => k).SequenceEqual(new[] { "blocked", "off", "paused", "waiting", "working" }) && labels.Values.Distinct().Count() == 5 && !labels.ContainsValue("已打开"), string.Join(",", labels));
+
+            PluginError refused = null;
+            try { await client.Resident(new Dictionary<string, object> { ["analyze"] = false, ["mute"] = "true" }); }
+            catch (PluginError e) { refused = e; }
+            Check("真接口：值不对是 400，带中文原因，一个也没改", refused?.Status == 400 && refused.Message.Contains("mute") && (await client.Status()).Resident["analyze"].On, refused?.Message);
+            done = true;
+            await watching;
         }
     }
 }

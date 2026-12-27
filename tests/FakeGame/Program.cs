@@ -36,14 +36,15 @@ namespace AliceGearAssistant.FakeGame
             var main = new MainThread();
             var quit = false;
             var runner = new Runner(FakeTask.All()) { ReadGem = () => 1500, Finished = Save };
+            var resident = new FakeResident();
             var api = new Api(runner)
             {
+                Resident = resident.All,
                 Where = () => ("HomeTop", "game", true),
                 SelfCheck = () => new List<object> { Api.Map("name", "主页", "ok", true, "detail", ""), Api.Map("name", "选拔页", "ok", scenario != "selfcheck", "detail", "找不到按钮") },
                 Quit = () => quit = scenario != "quitstuck",
             };
-            var resident = new FakeResident(runner);
-            var server = new HttpServer(r => main.Run(() => resident.Handle(r, api.Handle)));
+            var server = new HttpServer(r => main.Run(() => Answer(api, r)));
             server.Start();
             var session = Path.Combine(runtime, "session.json");
             var version = FileVersionInfo.GetVersionInfo(typeof(Runner).Assembly.Location).ProductVersion.Split('+')[0];
@@ -55,10 +56,25 @@ namespace AliceGearAssistant.FakeGame
             {
                 Clock.Advance(0.02);
                 main.Pump();
+                resident.Tick(runner.Busy);
                 runner.Tick(Clock.Now);
                 Thread.Sleep(5);
             }
             File.Delete(session);
+        }
+
+        /// <summary>接口用插件真正的那份，这里只多做两件事：把收到的常驻设置记在同目录的 resident.log；演旧插件时去掉常驻功能。</summary>
+        static object Answer(Api api, HttpRequest r)
+        {
+            var old = scenario == "oldplugin";
+            if (r.Path == "/resident")
+            {
+                if (old) throw new HttpError(404, "没有这个接口：" + r.Method + " " + r.Path);
+                File.AppendAllText(Path.Combine(root, "resident.log"), r.Body + "\n");
+            }
+            var answer = api.Handle(r);
+            if (old && r.Path == "/status") ((Dictionary<string, object>)answer).Remove("resident");
+            return answer;
         }
 
         static void Save(Round round)

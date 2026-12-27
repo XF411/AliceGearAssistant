@@ -223,6 +223,28 @@ namespace AliceGearAssistant.Tests
             r = Make(new Fake("stuck", Endless2));
             Check("停不下来就强制放弃", Play(r, new[] { "stuck", "good" }, i => { if (i == 5) r.Stop(); }) == "stuck:Skipped,good:Skipped");
 
+            // 收尾：停止、失败、出错、超时都要做，做的时候不再理会停止请求
+            var tidied = 0;
+            IEnumerator Tidy(TaskContext c) { c.Step("收拾"); yield return 1f; Runner.ThrowIfStopping(); tidied++; c.UndoNote = "，收拾好了"; }
+            IEnumerator Bad(TaskContext c) { yield return null; throw TaskEnd.Failed("收拾不了"); }
+            Fake Untidy(string id, Func<TaskContext, IEnumerator> body, Func<TaskContext, IEnumerator> undo) => new Fake(id, c => { c.Undo = () => undo(c); return body(c); });
+            r = Make(Untidy("room", Polite, Tidy), Untidy("roomboom", Boom, Tidy), Untidy("roomlong", Endless, Tidy), Untidy("roomgood", Good, Tidy), Untidy("roombad", Locked, Bad), Untidy("roomhang", Locked, Endless));
+            Check("按要求停止时先收尾再停", Play(r, new[] { "room", "good" }, i => { if (i == 5) r.Stop(); }) == "room:Skipped,good:Skipped" && tidied == 1 && r.Round.Results[0].Detail == "按要求停止，收拾好了");
+            Check("出错和超时也收尾，结果不变", Play(r, new[] { "roomboom", "roomlong", "good" }) == "roomboom:Failed,roomlong:Failed,good:Done" && tidied == 3 && r.Round.Results[0].Detail.Contains("坏了"));
+            Check("正常做完不收尾", Play(r, new[] { "roomgood" }) == "roomgood:Done" && tidied == 3);
+            Check("收尾做不成写在说明里，后面照跑", Play(r, new[] { "roombad", "good" }) == "roombad:Locked,good:Done" && r.Round.Results[0].Detail == "没开放。收尾没做完：收拾不了");
+            Check("收尾卡住也会放弃", Play(r, new[] { "roomhang", "good" }) == "roomhang:Locked,good:Done" && r.Round.Results[0].Seconds > 25 && r.Round.Results[0].Seconds < 40);
+            long? money = 50;
+            r.ReadGem = () => money;
+            Check("付费货币减少时不收尾，立刻停", Play(r, new[] { "room", "good" }, i => money = i < 5 ? 50 : 45) == "room:Failed,good:Skipped" && tidied == 3);
+            r = Make(Untidy("room", Polite, Tidy));
+            TaskEnd error = null;
+            r.Trouble = () => error;
+            Check("弹了报错框不收尾", Play(r, new[] { "room" }, i => error = i < 5 ? null : TaskEnd.NeedsRestart("断线")) == "room:Blocked" && tidied == 3 && r.Round.Results[0].Restart);
+            r = Make(Untidy("roomhang", Locked, Endless));
+            r.Trouble = () => error;
+            Check("收尾途中弹了报错框，带上重启标记", Play(r, new[] { "roomhang" }, i => error = i < 20 ? null : TaskEnd.NeedsRestart("断线")) == "roomhang:Locked" && r.Round.Results[0].Restart && r.Round.Results[0].Detail.Contains("断线"));
+
             r = Make(new Fake("home", Good) { Home = true });
             var visits = 0;
             r.GoHome = c => { visits++; return Silent(c); };
@@ -311,24 +333,23 @@ namespace AliceGearAssistant.Tests
             Check("编队：一样多就不换", Best(2, hammer) == 2 && Best(0) == 0 && Best(1, multi) == 1);
             Check("编队：现在的是空队就换", Best(3) == 0);
 
-            Check("单人房及长等待默认关闭", !all["private_multi"].DefaultOn && !all["analyze_loop"].DefaultOn);
-            var progress = new DailyMission { Goal = 5, Left = 2, Status = 0 };
-            Check("已有三场时只补两场，不接受不变和跨日计数", PrivateMultiTask.Expected(progress, -1) && PrivateMultiTask.Expected(progress, 3)
-                && !PrivateMultiTask.Expected(progress, 2) && !PrivateMultiTask.Expected(progress, 1));
-            progress.Left = 0;
-            Check("未达成与剩余零次矛盾时不重打", !PrivateMultiTask.Expected(progress, -1));
-            progress.Status = 1;
-            Check("已完成联机不重打，最后一场也要核对增量", PrivateMultiTask.Expected(progress, -1)
-                && PrivateMultiTask.Expected(progress, 1) && !PrivateMultiTask.Expected(progress, 2));
+            Check("单人联机默认关，循环解析不再是日常任务", !all["private_multi"].DefaultOn && !all.ContainsKey("analyze_loop"));
+            // 启动器没连过插件时先显示自己存的一份，名字、说明和默认勾选要和这里一样
+            var shown = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Source("../../src/Launcher/Core/Plan.cs")), "new TaskInfo { Id = \"(.*?)\", Name = \"(.*?)\", Desc = \"(.*?)\"(, DefaultOn = false)? }")
+                .Cast<System.Text.RegularExpressions.Match>().Select(m => (m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value, !m.Groups[4].Success)).ToList();
+            Check("启动器先显示的任务列表和插件一致：" + string.Join("、", shown.Except(all.Values.Select(t => (t.Id, t.Name, t.Desc, t.DefaultOn))).Select(t => t.Item1)),
+                new HashSet<(string, string, string, bool)>(all.Values.Select(t => (t.Id, t.Name, t.Desc, t.DefaultOn))).SetEquals(shown));
+            bool Readable(int goal, int left, int status) => PrivateMultiTask.Readable(new DailyMission { Goal = goal, Left = left, Status = status });
+            Check("联机进度读得懂才打", Readable(5, 2, 0) && Readable(5, 5, 0) && Readable(5, 0, 1) && Readable(5, 0, 2));
+            Check("条件变了、没读到、状态和次数矛盾都不打", !Readable(3, 2, 0) && !Readable(5, 0, 0) && !Readable(5, 2, 1) && !Readable(5, 6, 0) && !PrivateMultiTask.Readable(null));
+            MultiPlanTests.Run(Check);
+            ResidentTests.Run(Check);
             Check("确认仅 ID 单人房主", PrivateMultiTask.Safe(2, false, false, true, 1));
             Check("公开和好友房间都不打", !PrivateMultiTask.Safe(0, false, false, true, 1)
                 && !PrivateMultiTask.Safe(1, false, false, true, 1) && !PrivateMultiTask.Safe(2, true, false, true, 1)
                 && !PrivateMultiTask.Safe(2, false, true, true, 1));
             Check("不是房主或人数异常就停止", !PrivateMultiTask.Safe(2, false, false, false, 1)
                 && !PrivateMultiTask.Safe(2, false, false, true, 0) && !PrivateMultiTask.Safe(2, false, false, true, 2));
-            Check("手动辅助允许活动和调查", ManualCombat.Allowed(120, false, false) && ManualCombat.Allowed(140, false, false));
-            Check("手动辅助拒绝联机和指挥官", !ManualCombat.Allowed(230, false, false)
-                && !ManualCombat.Allowed(120, true, false) && !ManualCombat.Allowed(140, false, true));
             var legacy = new AutoBattleTask();
             var legacyCtx = new TaskContext(legacy, new Round(), new Dictionary<string, object> { ["stage"] = "1-1" });
             var refused = Throws<TaskEnd>(() => legacy.Run(legacyCtx).MoveNext());
@@ -377,6 +398,9 @@ namespace AliceGearAssistant.Tests
             Check("核对：达成没领也不算完成", outcome == Outcome.Blocked && detail.Contains("没领到"));
         }
 
+        /// <summary>仓库里的一个文件，按相对这个测试目录的位置找。</summary>
+        static string Source(string relative, [System.Runtime.CompilerServices.CallerFilePath] string here = "") => Path.Combine(Path.GetDirectoryName(here), relative);
+
         static IEnumerator Endless2(TaskContext c) { while (true) yield return 1f; }
 
         // ───── 本机接口 ─────
@@ -424,9 +448,18 @@ namespace AliceGearAssistant.Tests
             Check("没有的接口", Http("GET", "/nope").status == 404 && Http("POST", "/status").status == 404);
 
             var status = (Dictionary<string, object>)Json.Parse(Http("GET", "/status").body);
-            Check("状态字段", new[] { "state", "page", "scene", "loggedIn", "current", "queue", "results", "selfCheck" }.All(status.ContainsKey));
+            Check("状态字段", new[] { "state", "page", "scene", "loggedIn", "current", "queue", "results", "selfCheck", "resident" }.All(status.ContainsKey));
             Check("空闲状态", (string)status["state"] == "idle" && status["current"] == null && (string)status["page"] == "页面" && (bool)status["loggedIn"]);
             Check("任务列表", ((List<object>)Json.Parse(Http("GET", "/tasks").body)).Count == 2);
+
+            string Resident(Dictionary<string, object> all) => string.Join(",", new[] { "analyze", "battle", "mute" }.Select(k => { var x = (Dictionary<string, object>)all[k]; return x["on"] + ":" + x["state"] + ":" + (x["detail"] is string s && s != ""); }));
+            Check("常驻状态", Resident((Dictionary<string, object>)status["resident"]) == "False:off:True,False:off:True,True:waiting:True");
+            var changed = Http("POST", "/resident", "{\"analyze\":true,\"mute\":false}");
+            Check("改常驻开关，返回同样的内容", changed.status == 200 && Resident((Dictionary<string, object>)Json.Parse(changed.body)) == "True:waiting:True,False:off:True,False:off:True");
+            Check("空对象什么也不改", Resident((Dictionary<string, object>)Json.Parse(Http("POST", "/resident", "{}").body)) == "True:waiting:True,False:off:True,False:off:True");
+            foreach (var bad in new[] { "", "x", "[]", "true", "{\"battle\":1}", "{\"battle\":null}", "{\"analyze\":false,\"battle\":\"true\"}" })
+                Check("常驻开关内容不对：" + bad, Http("POST", "/resident", bad).status == 400);
+            Check("内容不对时一个也没改", Resident((Dictionary<string, object>)((Dictionary<string, object>)Json.Parse(Http("GET", "/status").body))["resident"]) == "True:waiting:True,False:off:True,False:off:True");
 
             Check("请求内容不对", Http("POST", "/run", "{}").status == 400 && Http("POST", "/run", "x").status == 400 && Http("POST", "/run", "{\"tasks\":[1]}").status == 400);
             Check("没有的任务", Http("POST", "/run", "{\"tasks\":[\"nope\"]}").status == 400);
@@ -436,6 +469,7 @@ namespace AliceGearAssistant.Tests
             var current = status["current"] as Dictionary<string, object>;
             Check("运行状态", (string)status["state"] == "running" && (string)current?["task"] == "polite" && (string)current["step"] == "等" && ((List<object>)status["queue"]).Count == 1);
             Check("忙时开始", Http("POST", "/run", "{\"tasks\":[\"good\"]}").status == 409);
+            Check("忙时也能改常驻开关", Http("POST", "/resident", "{\"battle\":true}").status == 200);
             Check("忙时退出", Http("POST", "/quit").status == 409 && quit == 0);
             Check("停止", Http("POST", "/stop").status == 200);
             Thread.Sleep(300);
@@ -512,7 +546,7 @@ namespace AliceGearAssistant.Tests
                 ("Common.MissionWin.OfbHolder.ElemInfo+DailyCategory", "WeaponUsed", 10), ("Common.MissionWin.OfbHolder.ElemInfo+DailyCategory", "Analyzed", 30),
                 ("Common.MissionWin.OfbHolder.ElemInfo+DailyCategory", "ArmamentEnhanced", 40), ("Common.MissionWin.OfbHolder.ElemInfo+DailyCategory", "MultiPlayed", 50),
                 ("Common.MissionWin.OfbHolder.ElemInfo+DailyCategory", "ActressCleared", 60), ("Common.MissionWin.OfbHolder.ElemInfo+DailyCategory", "BirthdayCleared1", 70),
-                ("Common.MissionWin.OfbHolder.ElemInfo+DailyCategory", "BirthdayCleared2", 71),
+                ("Common.MissionWin.OfbHolder.ElemInfo+DailyCategory", "BirthdayCleared2", 71), ("BattleUI.Fx.BattleFxCtrl+FxType", "Failed", 11),
                 ("Common.MissionWin.OfbHolder.ElemInfo+WeaponCategory", "Short", 1), ("Common.MissionWin.OfbHolder.ElemInfo+WeaponCategory", "Long", 2),
                 ("Common.MissionWin.OfbHolder.ElemInfo+WeaponType", "Hammer", 2), ("Common.MissionWin.OfbHolder.ElemInfo+WeaponType", "Sniper", 4),
                 ("Common.BeginnerWin.MissionTab+MissionRewardStatus", "Achive", 1), ("Common.MissionWin.MissionTab+MissionRewardStatus", "Achive", 1),

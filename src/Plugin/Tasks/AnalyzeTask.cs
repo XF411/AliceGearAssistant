@@ -29,15 +29,58 @@ namespace AliceGearAssistant
         static readonly GameMember shellTable = ShellTable.Table();
         static readonly GameMethod minutes = ShellTable.Method("getAnalyzeMinute", typeof(uint));
 
+        // 不开窗也能看的那份，登录时就有，开窗、提交后游戏会跟着更新。只给常驻循环用，另成一组：缺了它，日常照样能放，常驻改成定期开窗看
+        static readonly ApiGroup stockApi = new ApiGroup("解析槽和贝壳数量");
+        static readonly GameType User = stockApi.Type("UserStatus");
+        static readonly GameMember user = User.Singleton();
+        static readonly GameMember readyAt = stockApi.Type("UserData.AnalyzeSlots").Member("endAt_");
+        static readonly GameMember slotData = User.Member("analyzeSlots");
+        static readonly GameMember items = User.Member("itemList");
+        static readonly GameType Item = stockApi.Type("UserData.ItemsBase+Elem");
+        static readonly GameMember itemId = Item.Member("id");
+        static readonly GameMember itemAmount = Item.Member("amount");
+        static readonly GameMember shellKinds = stockApi.Type("Analyze_CubeTableAccessor").Member("HashKeys");
+        static HashSet<uint> kinds;
+
         public override string Id => "analyze";
         public override string Name => "解析贝壳";
         public override string Desc => "同星优先，放满空槽，不用电池";
         public override int Order => 70;
         public override ApiGroup[] Needs => new[] { api, ScrollList.Api };
 
-        public override IEnumerator Run(TaskContext ctx) => Process(ctx, false);
+        /// <summary>
+        /// 从账号数据里看空槽和贝壳，不用开窗。每个槽记着充好的时间（Unix 秒），0 是空着。
+        /// 读不到的是 null。预约中的槽这里可能也算空的，要开窗才分得出。
+        /// </summary>
+        public static ShellStock Stock()
+        {
+            if (!stockApi.Ok) return new ShellStock();
+            var account = user.Get();
+            var times = (readyAt.Get(slotData.Get(account)) as IEnumerable)?.Cast<long>().ToList();
+            kinds = kinds ?? new HashSet<uint>((uint[])shellKinds.Get(shellTable.Get()));
+            var shells = items.Get<IEnumerable>(account).Cast<object>().Where(x => kinds.Contains(itemId.Get<uint>(x))).Sum(x => itemAmount.Get<long>(x));
+            return ShellStock.From(times, shells, GameState.ServerTime?.ToUnixTimeSeconds());
+        }
 
-        internal static IEnumerator Process(TaskContext ctx, bool loop)
+        /// <summary>常驻循环现在为什么不能动手，能动手就返回 null。leftOpen：上次让开时解析窗可能还开着，那是自己的窗，可以接着收拾。</summary>
+        public static string NotNow(bool leftOpen)
+        {
+            if (!Home.Current) return "等你回到主页";
+            if (GameState.BusyReason is string busy) return busy;
+            if (Guide.Active) return "主页有新手引导，请先走完";
+            var top = Windows.Top();
+            if (top != null) return leftOpen && top.BodyType.StartsWith("Pages.Frame.HomeTop.AnalyzeWin.", StringComparison.Ordinal) ? null : "有窗口开着，关掉后继续";
+            return Home.Ready ? null : "等主页载入完";
+        }
+
+        /// <summary>常驻循环放一批：先收掉上次留下的窗，再照日常那样放。</summary>
+        public static IEnumerator Again(TaskContext ctx, bool leftOpen)
+        {
+            if (leftOpen) yield return Windows.CloseAll();
+            yield return new AnalyzeTask().Run(ctx);
+        }
+
+        public override IEnumerator Run(TaskContext ctx)
         {
             if (!GameState.Flag("analyze_unlock")) throw TaskEnd.Locked("解析还没解锁，要继续推主线");
             if (!GameState.Flag("analyze_welcome")) throw TaskEnd.Locked("解析的新手引导还没走完，手上有贝壳后回主页会出现");
@@ -50,19 +93,11 @@ namespace AliceGearAssistant
             yield return Ui.Wait("解析槽状态", () => Ui.Enabled(close.Get<Component>(Body)));
 
             // 一轮里后面还会再解析一次的话，先放充电快的，回来时槽已经空了；最后一次放充电久的
-            var later = !loop && ctx.Round.Results.Any(r => r.Task == "analyze");
+            var later = ctx.Round.Results.Any(r => r.Task == "analyze");
             var done = 0;
-            var start = Clock.Now;
-            while (Shells.Count > 0)
+            while (Shells.Count > 0 && Empty > 0)
             {
                 Runner.ThrowIfStopping();
-                if (Empty == 0)
-                {
-                    if (!loop || Clock.Now - start >= 7200) break;
-                    ctx.Step($"已解析 {done} 个，等待空槽 {(int)(Clock.Now - start) / 60}/120 分钟，还剩 {Shells.Count} 个");
-                    yield return 2f;
-                    continue;
-                }
                 if (Chosen != 0) throw TaskEnd.Blocked("发现已有选中的贝壳，未提交解析");
                 var beforeCount = Shells.Count;
                 var count = Math.Min(Empty, Shells.Count);
@@ -83,7 +118,6 @@ namespace AliceGearAssistant
             int left = Shells.Count, empty = Empty, all = slots.Get<Array>(Body).Length;
             yield return Windows.CloseAll();
 
-            if (loop && left > 0) throw TaskEnd.Blocked($"已等到两小时上限，解析了 {done} 个，还剩 {left} 个，未加速");
             var note = $"还有 {left} 个贝壳，{all - empty} 个槽在充电";
             if (done > 0) ctx.Finish(Outcome.Done, $"解析了 {done} 个；" + note);
             else ctx.Finish(Outcome.Nothing, left == 0 ? "没有贝壳" : "没有空槽；" + note);

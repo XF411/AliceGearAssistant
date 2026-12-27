@@ -56,6 +56,8 @@ public sealed class ExampleTask : DailyTask
 | 状态 | `GameState.Flag / IsOpen / PageName / SubPage / ServerTime / Gem / BusyReason` |
 | 每日任务进度 | `MissionWindow.Open()` 后 `MissionWindow.ReadDaily(ctx.Round)`；要知道做什么、差几次用 `DailyMission.From(...)` |
 | 主线的部、章、关卡、结算页 | `Quest.Open / OpenPart / OpenChapter / Back / LeaveResult` |
+| 战斗里能不能操作、出手一轮 | `GameState.Battle`、`Combat.CanAct / Held / Failed / Turn`。不要在战斗里用 `Ui.Find`，会卡 |
+| 中途结束时要收拾的 | `ctx.Undo = () => 收尾协程`，做成了什么写进 `ctx.UndoNote`。最多 30 秒，期间不理会停止请求 |
 | 主数据表 | `api.Type("Xxx_TableAccessor").Table()`，只读 |
 | 新手引导 | `Guide.Active`、`Guide.Step()`。会推进教程，日常任务别用 |
 | 选项 | `ctx.Option("名字", 默认值)` |

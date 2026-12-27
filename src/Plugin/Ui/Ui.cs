@@ -18,12 +18,17 @@ namespace AliceGearAssistant
 
         // ───── 找东西 ─────
 
-        /// <summary>场景里第一个启用的该类组件，没有就是 null。</summary>
-        public static Component Find(GameType type) => type.Type == null ? null : UnityEngine.Object.FindObjectOfType(type.Type) as Component;
+        // 全场景查找要翻遍所有物体，战斗里一次就可能掉帧。游戏自己记着的对象（GameState.Battle、Combat）直接问它，不要用这个找。
+        static readonly OncePerFrame<Type, Component[]> scene = new OncePerFrame<Type, Component[]>(
+            () => Time.frameCount, type => UnityEngine.Object.FindObjectsOfType(type).OfType<Component>().ToArray());
 
-        public static Component[] FindAll(GameType type) => type.Type == null
-            ? new Component[0]
-            : UnityEngine.Object.FindObjectsOfType(type.Type).OfType<Component>().ToArray();
+        /// <summary>到现在一共做了多少次全场景查找，用来核对卡不卡。</summary>
+        public static int Scans => scene.Loads;
+
+        /// <summary>场景里第一个启用的该类组件，没有就是 null。</summary>
+        public static Component Find(GameType type) => FindAll(type).FirstOrDefault();
+
+        public static Component[] FindAll(GameType type) => type.Type == null ? new Component[0] : scene.Get(type.Type);
 
         /// <summary>parent 下面第一个启用的同名物体；名字不用带 (Clone)。</summary>
         public static Transform Child(Component parent, string name) => !parent
@@ -133,8 +138,8 @@ namespace AliceGearAssistant
             return GameState.BusyReason ?? (owner != null && !area ? "没找到所在的区域" : Aim(target, area, out point));
         }
 
-        /// <summary>按住从 from 拖到 to，seconds 秒走完，再停 holdEnd 秒松开。用于战斗移动和滑动列表。</summary>
-        public static IEnumerator Drag(Vector2 from, Vector2 to, float seconds, float holdEnd = 0f)
+        /// <summary>按住从 from 拖到 to，seconds 秒走完，再停 holdEnd 秒松开。用于战斗移动和滑动列表。still：按下前最后再看一眼，不成立就不按。</summary>
+        public static IEnumerator Drag(Vector2 from, Vector2 to, float seconds, float holdEnd = 0f, Func<bool> still = null)
         {
             Runner.ThrowIfStopping();
             var hit = TopAt(from);
@@ -144,7 +149,7 @@ namespace AliceGearAssistant
             {
                 VirtualPointer.Move(from);
                 for (var i = 0; i < 3; i++) yield return null;
-                if (!SameThing(TopAt(from), hit)) yield break;
+                if (!SameThing(TopAt(from), hit) || still?.Invoke() == false) yield break;
                 VirtualPointer.Press();
                 yield return null;
                 yield return null;
@@ -165,15 +170,15 @@ namespace AliceGearAssistant
 
         /// <summary>
         /// 直接点屏幕上的一点，不检查点中了什么，也不确认效果。
-        /// 只给战斗射击这类“点空白处”用；点按钮请用 Click。
+        /// 只给战斗射击这类“点空白处”用；点按钮请用 Click。still 同 Drag。
         /// </summary>
-        public static IEnumerator TapPoint(Vector2 point, float hold = 0.05f)
+        public static IEnumerator TapPoint(Vector2 point, float hold = 0.05f, Func<bool> still = null)
         {
             Runner.ThrowIfStopping();
             var hit = TopAt(point);
             if (hit) Guard(hit.transform);
             // 按下前那几帧里可能弹出窗口（比如战斗失败窗），那里换了东西就不按
-            yield return PressAt(point, hold, () => SameThing(TopAt(point), hit), () => { });
+            yield return PressAt(point, hold, () => SameThing(TopAt(point), hit) && still?.Invoke() != false, () => { });
         }
 
         /// <summary>按下前先让指针停 3 帧，再确认一次没被挡住。</summary>
@@ -320,8 +325,8 @@ namespace AliceGearAssistant
 
         /// <summary>保护要认的窗口和按钮。游戏更新后有一个对不上，所有任务都停用，不能少一层保护还接着点。</summary>
         public static readonly ApiGroup Protection = new ApiGroup("付费保护");
-        static readonly (GameType owner, GameMember button)[] dangerButtons = SafetyRules.ButtonFields
-            .Select(f => { var owner = Protection.Type(f[0]); return (owner, owner.Member(f[1])); }).ToArray();
+        static readonly (GameType owner, GameMember[] buttons)[] dangerButtons = SafetyRules.ButtonFields.GroupBy(f => f[0])
+            .Select(g => { var owner = Protection.Type(g.Key); return (owner, g.Select(f => owner.Member(f[1])).ToArray()); }).ToArray();
 
         static Ui()
         {
@@ -333,9 +338,11 @@ namespace AliceGearAssistant
         {
             for (var t = target.transform; t != null; t = t.parent)
                 if (SafetyRules.IsDangerButton(t.name)) throw Refuse(target);
-            foreach (var (type, button) in dangerButtons)
-                foreach (var owner in FindAll(type))
-                    if (button.Get<Component>(owner) is Component b && b && target.transform.IsChildOf(b.transform)) throw Refuse(target);
+            // 进战斗前所有页面连同标题都销毁了，战斗里只剩失败窗，它的按钮都在自己下面。所以战斗里顺着父级找就全了，不用扫场景
+            var fighting = GameState.Battle;
+            foreach (var (type, buttons) in dangerButtons)
+                foreach (var owner in fighting ? target.GetComponentsInParent(type.Type, true) : FindAll(type))
+                    if (buttons.Any(x => x.Get<Component>(owner) is Component b && b && target.transform.IsChildOf(b.transform))) throw Refuse(target);
             // 付费窗口在最上面，或者要点的东西在付费窗口里：只许点它的关闭或取消
             var windows = Windows.All();
             foreach (var w in windows.Where(w => w.IsDanger && (w == windows[windows.Count - 1] || target.transform.IsChildOf(w.Frame.transform))))

@@ -50,6 +50,8 @@ namespace AliceGearAssistant
         static readonly GameMember faderRunning = Fader.Member("IsRunning");
         static readonly GameMember faderClosed = Fader.Member("CurrentTarget");
 
+        static readonly GameMember battle = Api.Type("Battle").Member("Instance");
+
         /// <summary>login、title、install、game、restart。</summary>
         public static string Scene => SceneManager.GetActiveScene().name;
 
@@ -130,6 +132,9 @@ namespace AliceGearAssistant
                 return root ? subPage.Get(root) as Component : null;
             }
         }
+
+        /// <summary>正在进行的战斗，没有就是 null。从载入到回结算页一直是同一个；它在的时候没有任何页面。</summary>
+        public static Component Battle => battle.Get() is Component b && b ? b : null;
 
         /// <summary>页面是什么时候进的（本机时钟）。</summary>
         public static DateTimeOffset PageStart(Component page) => pageStart.Get<DateTimeOffset>(page);

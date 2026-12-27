@@ -49,7 +49,6 @@ namespace AliceGearAssistant
         static readonly GameMember manager = Manager.Singleton();
         static readonly GameMember queue = Manager.Member("QuestList");
         static readonly GameMember queueTicket = api.Type("AutoBattle.QuestParam").Member("autoBattleTicketId");
-        static readonly GameType Battle = api.Type("Battle");
         static readonly GameType Skip = api.Type("Btl.AutoBattleStyle.UISkipButton");
         static readonly GameMember skipReady = Skip.Member("isEnable_");
         static readonly GameMember skipButton = Skip.Member("button_");
@@ -320,7 +319,7 @@ namespace AliceGearAssistant
                     if (manager.Get() == null) break;
                     if (Windows.Top() != null) yield return Windows.CloseTop();
                 }
-                else if (Ui.Find(Battle))
+                else if (GameState.Battle)
                 {
                     if (!fighting) { fighting = true; since = Clock.Now; }
                     ctx.Step($"第 {number}/{last} 场战斗中");

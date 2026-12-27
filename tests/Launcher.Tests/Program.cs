@@ -62,7 +62,7 @@ namespace AliceGearAssistant.Launcher.Tests
             {
                 ["plan"] = PlanTests, ["schedule"] = ScheduleTests, ["settings"] = SettingsTests, ["folder"] = FolderTests, ["install"] = () => InstallTests.Run(work), ["report"] = ReportTests,
                 ["update"] = UpdateTests.Run, ["resident"] = ResidentTests.Run,
-                ["run"] = RunTests, ["trouble"] = TroubleTests, ["cli"] = CliTests, ["edge"] = () => WindowTests.Edge(Fresh, StopFake), ["pages"] = () => WindowTests.Pages(Arg(args, "--shots"), Arg(args, "--art"), Fresh, StopFake), ["window"] = () => WindowTests.Run(Arg(args, "--shots"), Arg(args, "--art"), Fresh, () => StopFake()),
+                ["wire"] = () => ResidentTests.Wire(root, Fresh, StopFake), ["run"] = RunTests, ["trouble"] = TroubleTests, ["cli"] = CliTests, ["edge"] = () => WindowTests.Edge(Fresh, StopFake), ["pages"] = () => WindowTests.Pages(Arg(args, "--shots"), Arg(args, "--art"), Fresh, StopFake), ["window"] = () => WindowTests.Run(Arg(args, "--shots"), Arg(args, "--art"), Fresh, () => StopFake()),
             };
             try
             {

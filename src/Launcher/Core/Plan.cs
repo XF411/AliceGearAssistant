@@ -25,7 +25,7 @@ namespace AliceGearAssistant.Launcher
             new TaskInfo { Id = "gear_shop_free", Name = "ギアオク 免费品", Desc = "价格为 0 的商品，有就领" },
             new TaskInfo { Id = "analyze", Name = "解析贝壳", Desc = "同星优先，放满空槽，不用电池" },
             new TaskInfo { Id = "auto_battle", Name = "曜日活动", Desc = "只用每日票，按关卡武器选队，不打主线" },
-            new TaskInfo { Id = "private_multi", Name = "单人联机", Desc = "自建仅限 ID 房间，按每日进度补次数", DefaultOn = false },
+            new TaskInfo { Id = "private_multi", Name = "单人联机", Desc = "自建仅限 ID 房间，从最高难度连打，补满每日次数", DefaultOn = false },
             new TaskInfo { Id = "verify", Name = "核对每日任务", Desc = "列出还差哪些要你自己做" },
             new TaskInfo { Id = "story", Name = "推主线", Desc = "解锁功能用，打不过只重来一次", DefaultOn = false },
         };

@@ -1,51 +1,61 @@
-using System;
-using System.Collections.Generic;
+using System.Collections;
 using System.IO;
-using System.Linq;
 
 using static AliceGearAssistant.FakeGame.Program;
 
 namespace AliceGearAssistant.FakeGame
 {
     /// <summary>
-    /// 常驻功能的假接口：开关是真的，状态只做做样子。收到的每次设置都记在同目录的 resident.log。
-    /// 出现 hotkey 文件等于在游戏里按了一次 Ctrl+F8；blocked 文件里写的是循环解析停下的原因。
+    /// 常驻功能。开关、状态变化和说明都是插件里真正的代码，只有游戏的情况是假的，看同目录有没有这些文件：
+    ///   hotkey 按了一次 Ctrl+F8　shell 有一个空槽，放完就删掉　fight 正在单人战斗　blocked 循环解析用不了，内容是原因
+    /// 静音要碰真的窗口和声音，这里只有开关。
     /// </summary>
     sealed class FakeResident
     {
-        readonly Dictionary<string, bool> on = new Dictionary<string, bool> { ["analyze"] = false, ["battle"] = false, ["mute"] = true };
-        readonly Runner runner;
-
-        public FakeResident(Runner runner) => this.runner = runner;
-
-        /// <summary>自己的接口自己答，其余交给插件真正的那份。</summary>
-        public object Handle(HttpRequest r, Func<HttpRequest, object> others)
+        readonly AnalyzeLoop analyze = new AnalyzeLoop
         {
-            var old = scenario == "oldplugin";
-            if (r.Path == "/resident")
-            {
-                if (old || r.Method != "POST") throw new HttpError(404, "没有这个接口：" + r.Method + " " + r.Path);
-                File.AppendAllText(Path.Combine(root, "resident.log"), r.Body + "\n");
-                if (!(Json.Parse(r.Body) is Dictionary<string, object> asked) || asked.Any(a => !on.ContainsKey(a.Key) || !(a.Value is bool))) throw new HttpError(400, "开关只能是 true 或 false");
-                foreach (var a in asked) on[a.Key] = (bool)a.Value;
-                return All();
-            }
-            var answer = others(r);
-            if (r.Path == "/status" && answer is Dictionary<string, object> status)
-                if (old) status.Remove("resident"); else status["resident"] = All();
-            return answer;
+            Unavailable = () => Read("blocked"),
+            Look = () => new ShellStock { Shells = 3, Empty = Read("shell") == null ? 0 : 1, Wait = 2400 },
+            Work = (ctx, leftOpen) => Place(ctx),
+            ReadGem = () => 1500,
+        };
+        static readonly object battle = new object();
+        readonly BattleAssist assist = new BattleAssist { Battle = () => Read("fight") == null ? null : battle, Turns = Turn, ReadGem = () => 1500 };
+        public readonly Resident All;
+
+        public FakeResident() => All = new Resident(analyze, assist);
+
+        /// <summary>顺序和真插件一样：排在日常前面，每帧一次。</summary>
+        public void Tick(bool dailyBusy)
+        {
+            analyze.Tick(Clock.Now, dailyBusy, false, false);
+            assist.Tick(Clock.Now, dailyBusy, Take("hotkey"), false);
         }
 
-        object All()
+        static IEnumerator Place(TaskContext ctx)
         {
-            var hotkey = Path.Combine(root, "hotkey");
-            if (File.Exists(hotkey)) { File.Delete(hotkey); on["battle"] = !on["battle"]; }
-            var why = Path.Combine(root, "blocked");
-            object One(string key, string state, string detail) => Api.Map("on", on[key], "state", on[key] ? state : "off", "detail", on[key] ? detail : "");
-            return Api.Map(
-                "analyze", File.Exists(why) ? One("analyze", "blocked", File.ReadAllText(why)) : runner.Busy ? One("analyze", "paused", "日常在跑，先让开") : One("analyze", "waiting", "四个槽都在解析，最早 21:40 好"),
-                "battle", runner.Busy ? One("battle", "paused", "日常在跑，先让开") : One("battle", "waiting", "等你进入单人战斗"),
-                "mute", One("mute", "waiting", "游戏最小化后静音"));
+            ctx.Step("解析 1 个贝壳");
+            yield return 3f;
+            Take("shell");
+            ctx.Finish(Outcome.Done, "解析了 1 个；还有 2 个贝壳，4 个槽在充电");
+        }
+
+        static IEnumerator Turn(int number) { yield return 1f; }
+
+        /// <summary>文件内容。没有，或者对方还没写完，是 null。</summary>
+        static string Read(string name)
+        {
+            var path = Path.Combine(root, name);
+            try { return File.Exists(path) ? File.ReadAllText(path) : null; }
+            catch (IOException) { return null; }
+        }
+
+        /// <summary>有就删掉，返回有没有。</summary>
+        static bool Take(string name)
+        {
+            if (Read(name) == null) return false;
+            File.Delete(Path.Combine(root, name));
+            return true;
         }
     }
 }

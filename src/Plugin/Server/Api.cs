@@ -13,6 +13,8 @@ namespace AliceGearAssistant
         public Func<(string page, string scene, bool loggedIn)> Where = () => ("", "", false);
         public Func<List<object>> SelfCheck = () => new List<object>();
         public Action Quit = () => { };
+        /// <summary>常驻功能的开关和状态。</summary>
+        public Resident Resident = new Resident();
 
         public Api(Runner runner) => this.runner = runner;
 
@@ -25,6 +27,7 @@ namespace AliceGearAssistant
                 case "GET /log": return Log.Read(After(r.Query));
                 case "POST /run": Run(r.Body); return Ok();
                 case "POST /stop": runner.Stop(); return Ok();
+                case "POST /resident": return Switch(r.Body);
                 case "POST /quit":
                     if (runner.Busy) throw new HttpError(409, "任务还在跑，先停止再退出");
                     Quit();
@@ -42,16 +45,28 @@ namespace AliceGearAssistant
                 "current", c == null ? null : Map("task", c.Task.Id, "step", c.CurrentStep, "startedAt", Clock.Iso(c.StartedAt)),
                 "queue", runner.Queue.ToList(),
                 "results", runner.Round == null ? new List<object>() : runner.Round.Results.ConvertAll(x => (object)x.ToJson()),
-                "selfCheck", SelfCheck());
+                "selfCheck", SelfCheck(), "resident", Resident.ToJson());
+        }
+
+        static object Parse(string body)
+        {
+            try { return Json.Parse(body); }
+            catch (FormatException e) { throw new HttpError(400, e.Message); }
+        }
+
+        /// <summary>日常在跑时也能改开关。</summary>
+        object Switch(string body)
+        {
+            if (!(Parse(body) is Dictionary<string, object> map)) throw new HttpError(400, "内容要是对象，例如 {\"analyze\":true}");
+            try { Resident.Set(map); }
+            catch (ArgumentException e) { throw new HttpError(400, e.Message); }
+            return Resident.ToJson();
         }
 
         void Run(string body)
         {
             if (runner.Busy) throw new HttpError(409, "上一轮还没结束");
-            object parsed;
-            try { parsed = Json.Parse(body); }
-            catch (FormatException e) { throw new HttpError(400, e.Message); }
-            if (!(parsed is Dictionary<string, object> map) || !map.TryGetValue("tasks", out var list) || !(list is List<object> ids) || ids.Any(i => !(i is string)))
+            if (!(Parse(body) is Dictionary<string, object> map) || !map.TryGetValue("tasks", out var list) || !(list is List<object> ids) || ids.Any(i => !(i is string)))
                 throw new HttpError(400, "要有 tasks，内容是任务 id 的数组");
             map.TryGetValue("options", out var options);
             if (options != null && !(options is Dictionary<string, object>)) throw new HttpError(400, "options 要是对象");

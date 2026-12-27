@@ -18,6 +18,7 @@
     <Reference Include="$(AgaManaged)\UnityEngine.IMGUIModule.dll" Private="false" />
     <Reference Include="$(AgaManaged)\UnityEngine.CoreModule.dll" Private="false" />
     <Reference Include="$(AgaManaged)\UnityEngine.InputLegacyModule.dll" Private="false" />
+    <Reference Include="$(AgaManaged)\UnityEngine.TextRenderingModule.dll" Private="false" />
     <Reference Include="$(AgaManaged)\UnityEngine.UI.dll" Private="false" />
     <Reference Include="$(AgaManaged)\UnityEngine.UIModule.dll" Private="false" />
   </ItemGroup>

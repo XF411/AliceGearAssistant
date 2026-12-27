@@ -15,12 +15,15 @@ namespace AliceGearAssistant
         static readonly GameType Small = Api.Type("Sub.UI.SimpleWindow.SimpleWindow");
         static readonly GameMember smallBody = Small.Member("Body");
         static readonly GameMember smallReady = Small.Member("IsCompletelyVisible");
+        static readonly GameMember smallCount = Small.Member("WindowCount");
         static readonly GameType Full = Api.Type("Common.FullscreenWindow.RootFrame");
         static readonly GameMember fullBody = Full.Member("Body");
         static readonly GameMember fullClosing = Full.Member("isClosing_");
+        static readonly GameMember fullAll = Full.Member("allRoots_");
         static readonly GameType Pregame = Api.Type("Title.ResourcesSimpleWindow");
         static readonly GameMember pregameBody = Pregame.Member("Body");
         static readonly GameMember pregameReady = Pregame.Member("IsCompletelyVisible");
+        static readonly GameMember pregameAny = Pregame.Member("IsThereLeastOneWindows");
         /// <summary>登录奖励直接挂在窗口层下，不属于上面三种。</summary>
         static readonly GameType[] Bare =
         {
@@ -38,14 +41,22 @@ namespace AliceGearAssistant
         static readonly GameType PointFx = Api.Type("Common.GachaPtWin.CaptureFx");
         static readonly GameMember pointFxArea = PointFx.Member("mainPIC_");
 
+        // 三种窗各自一出现就在 Awake 里计数，销毁才减掉，所以计数是零就一定没有，用不着去场景里找
+        static bool AnySmall => smallCount.Get<int>() != 0;
+        static bool AnyFull => fullAll.Get<IEnumerable>()?.GetEnumerator().MoveNext() == true;
+        static bool AnyPregame => pregameAny.Get<bool>();
+
+        /// <summary>有没有窗口，只看游戏自己的计数，不扫场景。登录奖励不在计数里，但它只在主页出现；战斗里用这个就够了。</summary>
+        public static bool Any => AnySmall || AnyFull || AnyPregame;
+
         /// <summary>所有打开着的窗口，从下到上。</summary>
         public static List<GameWindow> All()
         {
             var list = new List<GameWindow>();
-            foreach (var w in Ui.FindAll(Small)) list.Add(new GameWindow { Frame = w, Body = smallBody.Get<Component>(w), Ready = smallReady.Get<bool>(w) });
-            foreach (var w in Ui.FindAll(Full)) { var b = fullBody.Get<Component>(w); list.Add(new GameWindow { Frame = w, Body = b, Ready = b && !fullClosing.Get<bool>(w) }); }
-            foreach (var w in Ui.FindAll(Pregame)) list.Add(new GameWindow { Frame = w, Body = pregameBody.Get<Component>(w), Ready = pregameReady.Get<bool>(w) });
-            foreach (var t in Bare) foreach (var w in Ui.FindAll(t)) list.Add(new GameWindow { Frame = w, Body = w, Ready = true });
+            if (AnySmall) foreach (var w in Ui.FindAll(Small)) list.Add(new GameWindow { Frame = w, Body = smallBody.Get<Component>(w), Ready = smallReady.Get<bool>(w) });
+            if (AnyFull) foreach (var w in Ui.FindAll(Full)) { var b = fullBody.Get<Component>(w); list.Add(new GameWindow { Frame = w, Body = b, Ready = b && !fullClosing.Get<bool>(w) }); }
+            if (AnyPregame) foreach (var w in Ui.FindAll(Pregame)) list.Add(new GameWindow { Frame = w, Body = pregameBody.Get<Component>(w), Ready = pregameReady.Get<bool>(w) });
+            if (!GameState.Battle) foreach (var t in Bare) foreach (var w in Ui.FindAll(t)) list.Add(new GameWindow { Frame = w, Body = w, Ready = true });
             list.Sort((a, b) => CompareLayer(a.Frame.transform, b.Frame.transform));
             return list;
         }
