@@ -12,19 +12,27 @@ namespace AliceGearAssistant.Launcher
         static string Elevate(string action, string dir)
         {
             // 提权后的进程没有地方说话，让它把失败原因写到文件里
-            var note = Path.GetTempFileName();
+            string note = null;
             try
             {
+                note = Path.GetTempFileName();
+                dir = Path.GetFullPath(dir).TrimEnd('\\', '/') + "/";
                 using (var p = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, $"--{action} --game \"{dir}\" --note \"{note}\"") { Verb = "runas", UseShellExecute = true }))
                 {
                     p.WaitForExit();
                     if (p.ExitCode == 0) return null;
                 }
                 var why = File.ReadAllText(note).Trim();
-                return why.Length > 0 ? why : "没有做成，原因不明。可以关掉杀毒软件的实时防护再试一次";
+                return why.Length > 0 ? why : "没有完成，请核对文件权限和安装目录";
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223) { return "游戏装在受保护的文件夹里，要在弹出的窗口点“是”才能继续"; }
-            finally { File.Delete(note); }
+            catch (Exception e) when (e is Win32Exception || e is IOException || e is UnauthorizedAccessException || e is ArgumentException)
+            { return "无法完成管理员操作，请核对路径及文件权限。" + e.Message; }
+            finally
+            {
+                try { if (note != null) File.Delete(note); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            }
         }
 
         [STAThread]

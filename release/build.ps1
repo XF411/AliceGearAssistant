@@ -5,14 +5,18 @@ param(
     [string]$HistoryDir = "$PSScriptRoot\..\dist",
     [string]$ZhHistoryDir = "$PSScriptRoot\..\..\AliceGear-zhCN\dist",
     [string]$ZhCandidate,
+    [string]$ZhSha256,
+    [string]$PreviousVersion,
+    [string]$OutputDir = "$PSScriptRoot\..\dist",
     [string]$ExtraHistory
 )
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { throw '版本号要写成 0.1.0 或 0.1.0-beta.3' }
 $root = Split-Path $PSScriptRoot
-$out = "$root\dist\AliceGearAssistant-$Version.zip"
+$OutputDir = [IO.Path]::GetFullPath($OutputDir)
+$out = "$OutputDir\AliceGearAssistant-$Version.zip"
 if (Test-Path -LiteralPath $out) { throw "同名成品已存在，不能覆盖。请检查版本号或另存上次的候选包。" }
-$stage = Join-Path "$root\dist" ("验收-" + [Guid]::NewGuid().ToString("N"))
+$stage = Join-Path $OutputDir ("验收-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 $pending = Join-Path $stage "AliceGearAssistant-$Version.zip"
 dotnet.exe build "$root\tests\Launcher.Tests" -c Release --nologo -v q --no-incremental "-p:Version=$Version"
@@ -40,17 +44,27 @@ Add-Entry '第三方许可/许可证.txt' (ConvertTo-Bytes $licenses)
 foreach ($f in Get-ChildItem "$PSScriptRoot\licenses\*.zip") { Add-Entry "第三方许可/$($f.Name)" ([IO.File]::ReadAllBytes($f.FullName)) }     # LGPL 要求随附源码
 $zip.Dispose(); $stream.Dispose()
 $runner = "$root\tests\Launcher.Tests\bin\Release\net48\Launcher.Tests.exe"
-& $runner --only install --work (Join-Path $root ('dist\安装自检-' + [Guid]::NewGuid().ToString('N')))
+& $runner --only install --work (Join-Path $OutputDir ('安装自检-' + [Guid]::NewGuid().ToString('N')))
 if ($LASTEXITCODE -ne 0) { throw '安装器契约自检失败' }
-$testArgs = @("-X", "utf8", "$root\tests\upgrade.py", "--candidate", $pending, "--version", $Version, "--runner", $runner,
+$sealed = Join-Path $OutputDir ("复核-" + $Version + "-" + [Guid]::NewGuid().ToString("N"))
+$testArgs = @("-I", "-B", "-S", "-X", "utf8", "$root\release\frozen.py", "--seal", $sealed,
+              "--candidate", $pending, "--version", $Version, "--runner", $runner,
               "--history", $HistoryDir, "--zh-history", $ZhHistoryDir)
-if ($ZhCandidate) { $testArgs += @("--zh-candidate", $ZhCandidate) }
+if ($PreviousVersion) { $testArgs += @("--previous", $PreviousVersion) }
 if ($ExtraHistory) { $testArgs += @("--extra", $ExtraHistory) }
-$evidence = Join-Path "$root\dist" ("验收记录-" + $Version + "-" + [Guid]::NewGuid().ToString("N"))
-$testArgs += @("--evidence", $evidence)
+$evidence = Join-Path $OutputDir ("验收记录-" + $Version + "-" + [Guid]::NewGuid().ToString("N"))
 "本次离线验收证据保存在 $evidence"
 $expected = (Get-FileHash $pending -Algorithm SHA256).Hash
 python.exe @testArgs
+if ($LASTEXITCODE -ne 0) { throw '冻结失败' }
+$entry = Join-Path $sealed "联合复核.ps1"
+if ($ZhCandidate) {
+    if (!$ZhSha256) { throw '请同时传入已核验的汉化候选 SHA256' }
+    & $entry -ZhCandidate $ZhCandidate -Sha256 $ZhSha256 -Evidence $evidence
+} else {
+    if ($ZhSha256) { throw '未提供对应汉化候选' }
+    & $entry -HistoryOnly -Evidence $evidence
+}
 if ($LASTEXITCODE -ne 0) { throw "升级回归失败，未生成正式交付文件。待排查的 ZIP 在 $pending" }
 if ((Get-FileHash $pending -Algorithm SHA256).Hash -ne $expected) { throw "验收期间压缩包发生变化" }
 [IO.File]::Move($pending, $out)

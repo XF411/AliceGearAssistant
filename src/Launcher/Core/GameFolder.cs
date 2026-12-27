@@ -42,8 +42,15 @@ namespace AliceGearAssistant.Launcher
         /// <summary>插件和本程序一起编译，版本相同。</summary>
         public static string BundledVersion => Bundled != null ? VersionOf(Bundled) : Installer.Version;
 
-        public static bool IsGame(string dir) =>
-            !string.IsNullOrWhiteSpace(dir) && File.Exists(Path.Combine(dir, "alice_main.exe")) && Directory.Exists(Path.Combine(dir, "alice_main_Data"));
+        public static bool IsGame(string dir)
+        {
+            try
+            {
+                return !string.IsNullOrWhiteSpace(dir) && dir.IndexOfAny(Path.GetInvalidPathChars()) < 0
+                    && File.Exists(Path.Combine(dir, "alice_main.exe")) && Directory.Exists(Path.Combine(dir, "alice_main_Data"));
+            }
+            catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException) { return false; }
+        }
 
         /// <summary>从 DMM 客户端的配置里找。找不到返回 null。</summary>
         public static string Detect(string config = null)

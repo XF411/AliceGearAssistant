@@ -41,9 +41,10 @@ namespace AliceGearAssistant.Launcher
             PreviousDll = data.Flag("previousDll");
             CreatedLog = data.Flag("createdLog");
             PreviousHash = data.Text("previousHash");
-            if (!zh && data.ContainsKey("originalHashes"))
+            var originals = zh ? "Originals" : "originalHashes";
+            if (data.ContainsKey(originals))
             {
-                if (!(data["originalHashes"] is Dictionary<string, object> hashes)) throw new FormatException();
+                if (!(data[originals] is Dictionary<string, object> hashes)) throw new FormatException();
                 foreach (var pair in hashes)
                 {
                     if (!(pair.Value is string hash) || hash.Length != 64) throw new FormatException();
@@ -99,6 +100,7 @@ namespace AliceGearAssistant.Launcher
                 if (LegacyLoader.Count > 0) data["legacyZhLoader"] = LegacyLoader;
                 if (LegacyBackup.Count > 0) data["legacyZhBackup"] = LegacyBackup;
             }
+            if (chinese && SupportsPreserve && OriginalHashes.Count > 0) data["Originals"] = OriginalHashes;
             // 即使当前没有要保护的文件也要写空数组。另一方以字段是否存在区分能力。
             if (!chinese || SupportsPreserve) data[Key("preserve")] = Preserve.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             return new JavaScriptSerializer().Serialize(data);

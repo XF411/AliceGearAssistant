@@ -56,7 +56,11 @@ namespace AliceGearAssistant.Launcher
                     case "--exit": exit = true; break;
                     case "--share": share = true; break;      // 测试用：普通权限下也放开几处写入权限，见 Installer.Share
                     case "--note" when hasValue: note = args[++i]; break;      // 提权重开时，把失败原因写到这个文件
-                    case "--game" when hasValue: settings.GameDir = args[++i]; break;
+                    case "--game" when hasValue:
+                        settings.GameDir = args[++i];
+                        if (settings.GameDir.IndexOfAny(Path.GetInvalidPathChars()) < 0 && !string.IsNullOrWhiteSpace(settings.GameDir)) break;
+                        Console.Error.WriteLine("游戏目录参数无效，请去掉路径末尾的反斜杠，再核对引号");
+                        return RunReport.BadArguments;
                     default: Console.Error.WriteLine("不认识的参数：" + args[i] + "\n" + Help); return RunReport.BadArguments;
                 }
             }
@@ -64,7 +68,9 @@ namespace AliceGearAssistant.Launcher
             int Refuse(string why)
             {
                 Console.Error.WriteLine(why);
-                if (note != null) File.WriteAllText(note, why);
+                try { if (note != null) File.WriteAllText(note, why); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException)
+                { Console.Error.WriteLine(e.Message); }
                 return RunReport.NotStarted;
             }
 
