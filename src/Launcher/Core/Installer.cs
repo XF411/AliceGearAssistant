@@ -981,7 +981,7 @@ namespace AliceGearAssistant.Launcher
             foreach (var f in retainedBackups.Concat(separate).Where(Has).Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 if (!In(zh.Backup, f) && !In(separate, f)) throw Unclear();
-                var target = f + ".aga-saved-" + FileHash(f);
+                var target = PreservedFiles.SavedName(root, f + ".aga-saved-", FileHash(f));
                 archived.Add(target);
                 if (!Has(target)) snapshots.Add(f, target);
                 else if (FileHash(target) != FileHash(f)) throw new UserError("另存位置已有不同内容，请将它移到游戏目录外存好后重试：" + target);
@@ -1010,7 +1010,7 @@ namespace AliceGearAssistant.Launcher
                 {
                     PreservedFiles.CopyVerified(At(pair.Key), At(pair.Value), FileHash(pair.Key));
                     made.Add(pair.Value);
-                    if (pair.Value != pair.Key + ".aga-saved-" + FileHash(pair.Value)) throw new UserError("另存时文件发生变化，请先关闭占用程序再重试：" + pair.Key);
+                    if (FileHash(pair.Key) != FileHash(pair.Value)) throw new UserError("另存时文件发生变化，请先关闭占用程序再重试：" + pair.Key);
                 }
                 foreach (var f in copies)
                 {

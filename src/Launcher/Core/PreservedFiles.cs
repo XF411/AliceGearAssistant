@@ -20,8 +20,16 @@ namespace AliceGearAssistant.Launcher
         public string Notice => plan.Count == 0 ? "" : "。这些文件和安装时不一样，已另外保存一份：" + Environment.NewLine +
             string.Join(Environment.NewLine, plan.Select(p => Target(p.Key, p.Value)));
 
-        static string Target(string name, string hash) =>
-            Path.Combine(Folder, Path.GetFileName(name) + "." + hash + ".saved");
+        string Target(string name, string hash) =>
+            SavedName(root, Path.Combine(Folder, Path.GetFileName(name) + "."), hash, ".saved");
+
+        // 部分 Windows 环境的换名仍受 MAX_PATH 限制。仅缩短显示的后缀，
+        // 已有文件碰撞、复制后和回滚仍一律以完整 SHA-256 逐项校验。
+        public static string SavedName(string root, string prefix, string hash, string suffix = "")
+        {
+            var full = prefix + hash + suffix;
+            return Path.Combine(root, full).Length < 255 ? full : prefix + hash.Substring(0, 24) + suffix;
+        }
 
         string At(string name) => Path.Combine(root, name);
 

@@ -61,8 +61,13 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
-def saved_file(path, sha):
-    return Path("AliceGearAssistant-保留") / (path.name + "." + sha.upper() + ".saved")
+def saved_name(root, prefix, sha, suffix=""):
+    full = Path(prefix + sha.upper() + suffix)
+    return full if len(str(root / full)) < 255 else Path(prefix + sha[:24].upper() + suffix)
+
+
+def saved_file(root, path, sha):
+    return saved_name(root, str(Path("AliceGearAssistant-保留") / (path.name + ".")), sha, ".saved")
 
 
 def tree(folder):
@@ -390,7 +395,7 @@ class Matrix:
             removed = self.run("new", "uninstall")
             require(not (self.g / MIRROR).exists(), "卸载残留恢复清单")
             for f in (Path("BepInEx/config/BepInEx.cfg"), LOG, A / "runtime/results/20261225-01.json", INI):
-                target = saved_file(f,keep[f]) if f == INI else f
+                target = saved_file(self.g,f,keep[f]) if f == INI else f
                 require(str(A / "runtime" if f.is_relative_to(A) else target) in removed, "未列出主动保留的原件")
                 self.original[target] = keep[f]
             self.cleared()
@@ -811,7 +816,7 @@ class Matrix:
         damaged = digest(self.g / INI)
         self.run("new", "check", 4)
         self.run("new")
-        self.original[saved_file(INI,damaged)] = damaged
+        self.original[saved_file(self.g,INI,damaged)] = damaged
         require(good | self.original == tree(self.g), "修复时没有保留无法识别的现存配置")
         self.run("new", "uninstall")
         self.cleared()
@@ -851,7 +856,7 @@ class Matrix:
         require(digest(bak) == before[INI], "未覆盖汉化先备份")
         put(self.g / INI, cfg+"# 用户二次修改\n")
         custom = digest(self.g / INI)
-        saved = saved_file(INI,custom)
+        saved = saved_file(self.g,INI,custom)
         out = self.run("new")
         require(str(saved) in out and digest(self.g / saved)==custom, "未保留再次调整的启动配置")
         before[saved] = custom
@@ -1090,7 +1095,7 @@ class Matrix:
                         self.run("new")
                     expected = self.original | latest
                     if managed and first == "new":
-                        saved = {Path(str(f)+".aga-saved-"+h.upper()):h for f,h in latest.items()}
+                        saved = {saved_name(self.g,str(f)+".aga-saved-",h):h for f,h in latest.items()}
                         expected = self.original | prior | saved
                         collision = self.g / next(iter(saved))
                         put(collision, "保留异名占位")
@@ -1222,7 +1227,7 @@ class Matrix:
                     second = owner if first == "new" else "new"
                     out = self.run(first, "uninstall") + self.run(second, "uninstall")
                     if first == "new":
-                        copy = Path(str(cfg) + ".aga-saved-" + now.upper())
+                        copy = saved_name(self.g,str(cfg)+".aga-saved-",now)
                         expected = {cfg:before, copy:now}
                     else:
                         copy = backup
@@ -1257,7 +1262,7 @@ class Matrix:
                 expected = {}
                 for path in [DLL, CORE, PROXY, INI]:
                     h = digest(self.g / path)
-                    expected[saved_file(path,h)] = h
+                    expected[saved_file(self.g,path,h)] = h
                 target = next(iter(expected))
                 put(self.g / target, "其他文件")
                 self.run("new", action, 4)
@@ -1337,7 +1342,7 @@ class Matrix:
         for action in ("install","uninstall"):
             put(self.g/DLL,(self.g/DLL).read_bytes()+action.encode("ascii"))
             sha = digest(self.g/DLL)
-            saved = saved_file(DLL,sha)
+            saved = saved_file(self.g,DLL,sha)
             out = self.run("new", action, note=token)
             reply = answer.read_text(encoding="utf-8")
             require(str(saved) in out and str(saved) in reply, "子进程丢失保留路径")
@@ -1352,7 +1357,7 @@ class Matrix:
         self.run("new")
         put(self.g/DLL,b"")
         sha = digest(self.g/DLL)
-        saved = saved_file(DLL,sha)
+        saved = saved_file(self.g,DLL,sha)
         dest = self.g/saved.parent
         put(dest, "占位")
         for action in ("install","uninstall"):
@@ -1541,7 +1546,7 @@ class Matrix:
                 "助手重复认领汉化已备份的启动配置")
         self.run("new","uninstall")
         self.run("Z0.1.0-beta.2","uninstall")
-        require(tree(self.g)==baseline|{saved_file(INI,current):current},"配置、改动或原有引导被误删")
+        require(tree(self.g)==baseline|{saved_file(self.g,INI,current):current},"配置、改动或原有引导被误删")
 
     def interrupted(self):
         # 只操作本次新建的隔离目录，只终止自己创建的离线 CLI 子进程。
@@ -2164,7 +2169,7 @@ class Matrix:
             else:
                 put(self.g / file, damage)
                 value = digest(self.g/file)
-                target = saved_file(file,value)
+                target = saved_file(self.g,file,value)
             self.run("new", "check", 4)
             out = self.run("new")
             if damage is not None:
