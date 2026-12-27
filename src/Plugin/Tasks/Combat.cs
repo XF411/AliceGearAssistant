@@ -81,7 +81,8 @@ namespace AliceGearAssistant
         /// <summary>出手一轮：连点射击，放一个好了的技能，再横移。single 是单人战斗，多叫一次支援，走得也勤。</summary>
         public static IEnumerator Turn(int turn, bool single = false)
         {
-            if (!(Blank() is Vector2 blank)) { yield return 0.2f; yield break; }
+            // 不能出手时也要等一下再回去，否则调用方的循环会在同一帧里空转
+            if (!Clear || !(Blank() is Vector2 blank)) { yield return 0.2f; yield break; }
             for (var i = 0; i < (single ? 3 : 6) && Clear && !Ui.TopAt(blank); i++)
             {
                 yield return Ui.TapPoint(blank, still: () => Clear);

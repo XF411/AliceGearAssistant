@@ -111,7 +111,7 @@ namespace AliceGearAssistant
                     continue;
                 }
                 if (Clock.Now - start > 600) throw TaskEnd.Failed("普通出击 10 分钟未见结算，已停手");
-                if (Combat.CanAct && !Windows.Any)
+                if (Combat.CanAct && !Combat.Held)
                 {
                     if (Combat.Online || Combat.Commander) throw TaskEnd.Blocked("不是普通单人战斗，停止操作");
                     yield return Combat.Turn(++turn, single: true);

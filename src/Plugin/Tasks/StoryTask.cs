@@ -256,9 +256,9 @@ namespace AliceGearAssistant
                     continue;
                 }
                 if (!(Combat.Blank() is Vector2 blank)) { yield return 0.3f; continue; }
-                if (!Combat.CanAct)
+                if (!Combat.CanAct || Combat.Held)
                 {
-                    // 演出和载入时等着；等久了点一下，战斗里的对话要点才往下走
+                    // 演出、载入和时间停住时等着；等久了点一下，战斗里的对话要点才往下走
                     if (Clock.Now - acted > 4 && GameState.Battle) { yield return Ui.TapPoint(blank); acted = Clock.Now - 3; }
                     yield return 0.3f;
                     continue;
