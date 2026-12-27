@@ -8,6 +8,16 @@ namespace AliceGearAssistant.Launcher
     {
         static readonly Regex Syntax = new Regex(@"^(\d+\.\d+\.\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[\w.-]+)?$");
 
+        /// <summary>发布标签里的版本号，开头的 v 可有可无；认不出是 null。</summary>
+        public static string FromTag(string tag)
+        {
+            var m = Syntax.Match(tag.TrimStart('v', 'V'));
+            return m.Success && Version.TryParse(m.Groups[1].Value, out _) ? m.Value : null;
+        }
+
+        /// <summary>是不是 beta 之类的测试版。</summary>
+        public static bool IsTest(string version) => Syntax.Match(version).Groups[2].Success;
+
         public static bool Newer(string installed, string bundled)
         {
             var a = Syntax.Match(installed ?? "");

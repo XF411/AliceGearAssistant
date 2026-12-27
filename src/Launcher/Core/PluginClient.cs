@@ -33,6 +33,18 @@ namespace AliceGearAssistant.Launcher
         public object ToJson() => new Dictionary<string, object> { ["task"] = Task, ["status"] = Status, ["detail"] = Detail, ["startedAt"] = StartedAt, ["seconds"] = Seconds };
     }
 
+    /// <summary>一个常驻功能在游戏里的情况。</summary>
+    public sealed class ResidentState
+    {
+        public bool On;
+        /// <summary>off、waiting、working、paused、blocked，意思见 docs/design.md。</summary>
+        public string State, Detail;
+
+        /// <summary>旧插件没有这一段，返回 null。</summary>
+        public static Dictionary<string, ResidentState> From(object o) =>
+            (o as Dictionary<string, object>)?.ToDictionary(p => p.Key, p => new ResidentState { On = p.Value.Flag("on"), State = p.Value.Text("state"), Detail = p.Value.Text("detail") });
+    }
+
     /// <summary>GET /status 的内容，格式见 docs/design.md。</summary>
     public sealed class PluginStatus
     {
@@ -42,6 +54,8 @@ namespace AliceGearAssistant.Launcher
         public List<TaskResult> Results;
         /// <summary>自检没过的项目。</summary>
         public List<string> Broken;
+        /// <summary>常驻功能，旧插件没有就是 null。</summary>
+        public Dictionary<string, ResidentState> Resident;
 
         public bool Idle => State == "idle";
 
@@ -55,6 +69,7 @@ namespace AliceGearAssistant.Launcher
                 Queue = o.Items("queue").OfType<string>().ToList(),
                 Results = o.Items("results").ConvertAll(TaskResult.From),
                 Broken = o.Items("selfCheck").Where(c => !c.Flag("ok")).Select(c => c.Text("name") + "：" + c.Text("detail")).ToList(),
+                Resident = ResidentState.From(o.Get("resident")),
             };
         }
     }
@@ -64,6 +79,8 @@ namespace AliceGearAssistant.Launcher
     {
         public int Port, Pid;
         public string Token, Version, GameVersion;
+        /// <summary>每次开游戏都不一样。</summary>
+        public string Id => Pid + ":" + Port;
 
         /// <summary>读不到，或者是上次崩溃留下的（进程号对不上），返回 null。</summary>
         public static Session Read(string runtimeDir, int pid)
@@ -98,11 +115,14 @@ namespace AliceGearAssistant.Launcher
         public PluginClient(Session session) => Session = session;
 
         public async Task<PluginStatus> Status() => PluginStatus.From(await Send(HttpMethod.Get, "/status"));
-        public async Task<List<TaskInfo>> Tasks() => (await Send(HttpMethod.Get, "/tasks") as List<object> ?? new List<object>()).ConvertAll(TaskInfo.From);
+        public async Task<List<TaskInfo>> Tasks() => (await Send(HttpMethod.Get, "/tasks") as List<object> ?? new List<object>()).ConvertAll(TaskInfo.From).Where(t => t.Id != Plan.Retired).ToList();
         public Task<object> Log(long after) => Send(HttpMethod.Get, "/log?after=" + after);
         public Task Run(IEnumerable<string> tasks, object options) => Send(HttpMethod.Post, "/run", new Dictionary<string, object> { ["tasks"] = tasks.ToList(), ["options"] = options });
         public Task Stop() => Send(HttpMethod.Post, "/stop");
         public Task Quit() => Send(HttpMethod.Post, "/quit");
+
+        /// <summary>开关常驻功能，只改给出的几个，返回改完的情况。插件太旧时抛 404 的 PluginError。</summary>
+        public async Task<Dictionary<string, ResidentState>> Resident(Dictionary<string, object> switches) => ResidentState.From(await Send(HttpMethod.Post, "/resident", switches));
 
         async Task<object> Send(HttpMethod method, string path, object body = null)
         {

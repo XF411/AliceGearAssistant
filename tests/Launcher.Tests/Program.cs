@@ -35,6 +35,9 @@ namespace AliceGearAssistant.Launcher.Tests
             Environment.SetEnvironmentVariable("AGA_LAUNCH_TARGET", Path.Combine(root, "alice_main.exe"));
             Settings.LocalDir = Path.Combine(work, "local");
             GameFolder.Bundled = Path.Combine(work, "bundled", "AliceGearAssistant.dll");
+            // 测试一律不联网
+            UpdateCheck.Fetch = _ => System.Threading.Tasks.Task.FromResult("[]");
+            UpdateCheck.Browse = url => Check("不该打开网页", false, url);
             var only = Arg(args, "--only");
             if (only == "metadata")
             {
@@ -54,18 +57,19 @@ namespace AliceGearAssistant.Launcher.Tests
                 return failed == 0 ? 0 : 1;
             }
             // 纯逻辑回归，不打开应用、不查询或清理游戏进程。
-            var logic = new[] { "plan", "schedule", "settings", "report" };
+            var logic = new[] { "plan", "schedule", "settings", "report", "update", "resident" };
             var tests = new Dictionary<string, Action>
             {
                 ["plan"] = PlanTests, ["schedule"] = ScheduleTests, ["settings"] = SettingsTests, ["folder"] = FolderTests, ["install"] = () => InstallTests.Run(work), ["report"] = ReportTests,
-                ["run"] = RunTests, ["trouble"] = TroubleTests, ["cli"] = CliTests, ["edge"] = () => WindowTests.Edge(Fresh, StopFake), ["window"] = () => WindowTests.Run(Arg(args, "--shots"), Arg(args, "--art"), Fresh, () => StopFake()),
+                ["update"] = UpdateTests.Run, ["resident"] = ResidentTests.Run,
+                ["run"] = RunTests, ["trouble"] = TroubleTests, ["cli"] = CliTests, ["edge"] = () => WindowTests.Edge(Fresh, StopFake), ["pages"] = () => WindowTests.Pages(Arg(args, "--shots"), Arg(args, "--art"), Fresh, StopFake), ["window"] = () => WindowTests.Run(Arg(args, "--shots"), Arg(args, "--art"), Fresh, () => StopFake()),
             };
             try
             {
                 foreach (var t in tests)
                 {
-                    // 一个进程里只能有一个 WPF 程序，edge 要单独跑。
-                    if (only == "logic" ? !logic.Contains(t.Key) : only == null ? t.Key == "edge" : t.Key != only) continue;
+                    // 一个进程里只能有一个 WPF 程序，edge 要单独跑；pages 已经包在 window 里
+                    if (only == "logic" ? !logic.Contains(t.Key) : only == null ? t.Key == "edge" || t.Key == "pages" : t.Key != only) continue;
                     var clock = Stopwatch.StartNew();
                     try { t.Value(); }
                     catch (Exception e) { Check(t.Key + " 抛出异常", false, e.ToString()); }
@@ -169,10 +173,7 @@ namespace AliceGearAssistant.Launcher.Tests
             string Join(IEnumerable<string> x) => string.Join(",", x);
             var full = Join(Plan.Daily(all, t => t.DefaultOn));
             Check("完整顺序", full == "enter,inbox,free_gacha,gear_shop_free,analyze,auto_battle,analyze,brand_new,beginner_claim,mission_claim,inbox,verify", full);
-            var drain = Plan.Daily(Plan.Fallback, t => t.DefaultOn || t.Id == "analyze_loop");
-            Check("等解析前领战斗奖励，之后再次领奖核对", drain.IndexOf("mission_claim") > drain.IndexOf("auto_battle")
-                && drain.IndexOf("mission_claim") < drain.IndexOf("analyze_loop") && drain.LastIndexOf("mission_claim") > drain.IndexOf("analyze_loop") && drain.Last() == "verify");
-            Check("单开循环解析不额外领奖", Join(Plan.Daily(Plan.Fallback, t => t.Id == "analyze_loop")) == "analyze_loop");
+            Check("循环解析不再是日常里的任务", Plan.Fallback.All(t => t.Id != Plan.Retired));
             var multiPlan = Plan.Daily(Plan.Fallback, t => t.DefaultOn || t.Id == "private_multi");
             Check("联机之后才领任务，最后核对", multiPlan.IndexOf("private_multi") > 0 && multiPlan.IndexOf("mission_claim") > multiPlan.IndexOf("private_multi") && multiPlan.Last() == "verify");
             var one = Join(Plan.Daily(all, t => t.Id == "inbox"));
@@ -254,7 +255,25 @@ namespace AliceGearAssistant.Launcher.Tests
                     && loaded.Option("auto_battle", "switchParty") is false && loaded.Option("auto_battle", "evenIfFull") is false
                     && !loaded.IsOn(loaded.Known.Single(t => t.Id == "private_multi")));
             }
+            var beta4 = new Settings();
+            Check("常驻开关和检查新版本的默认值", beta4.CheckUpdates && beta4.Resident["analyze"] is false && beta4.Resident["battle"] is false && beta4.Resident["mute"] is true);
             var file = Path.Combine(Settings.LocalDir, "settings.json");
+            File.WriteAllText(file, "{\"tasks\":{\"analyze_loop\":true,\"inbox\":false},\"options\":{\"enter\":{\"muteMinimized\":false,\"fullDownload\":true}},\"known\":[{\"id\":\"inbox\",\"name\":\"受取箱\"},{\"id\":\"analyze_loop\",\"name\":\"循环解析\"}]}");
+            beta4 = Settings.Load();
+            Check("旧设置里勾过的循环解析、关掉的静音，搬成常驻开关", beta4.Resident["analyze"] is true && beta4.Resident["mute"] is false && beta4.Resident["battle"] is false && beta4.CheckUpdates);
+            Check("旧的勾选和选项清掉，别的不动", !beta4.Tasks.ContainsKey(Plan.Retired) && beta4.Tasks["inbox"] is false && beta4.Option("enter", "muteMinimized") == null && beta4.Option("enter", "fullDownload") is true && beta4.Known.Single().Id == "inbox");
+            beta4.Resident["analyze"] = false;
+            beta4.Tasks[Plan.Retired] = true;
+            beta4.CheckUpdates = false;
+            beta4.ResidentSentTo = "12:34";
+            beta4.Save();
+            beta4 = Settings.Load();
+            Check("只搬一次，之后以常驻开关为准", beta4.Resident["analyze"] is false && beta4.Resident["mute"] is false && !beta4.CheckUpdates && beta4.ResidentSentTo == "12:34");
+            foreach (var never in new[] { "{\"tasks\":{\"analyze_loop\":false}}", "{\"tasks\":{}}", "{\"resident\":\"坏了\"}" })
+            {
+                File.WriteAllText(file, never);
+                Check("没勾过就不打开 " + never, Settings.Load().Resident["analyze"] is false && Settings.Load().Resident["mute"] is true);
+            }
             File.WriteAllText(file, "{坏了");
             Check("设置坏了用默认值并留备份", Settings.Load().ScheduleTime == "07:00" && File.Exists(file + ".bad"));
         }
@@ -428,11 +447,13 @@ namespace AliceGearAssistant.Launcher.Tests
             (code, o, e) = Cli("--uninstall --game \"" + root + "\"");
             Check("--uninstall", code == 0 && new GameFolder(root).Plugin() == PluginState.Missing, code + o + e);
             Cli("--install --game \"" + root + "\"");
-            (code, o, e) = Cli("--run inbox,free_gacha --exit --game \"" + root + "\"");
+            (code, o, e) = Cli("--run analyze_loop,inbox,free_gacha --exit --game \"" + root + "\"");
             var json = Json.Parse(o);
             Check("--run", code == 0 && json.Flag("ok") && json.Items("results").Count == 2 && json.Items("results")[0].Text("detail") == "领取 12 件，剩 0 件" && GameProcess.Find(root) == 0, code + o + e);
             Check("输出只有 ASCII，一行 JSON", o.All(c => c < 128) && o.Trim().Split('\n').Length == 1);
             Check("过程写到标准错误", e.Contains("[受取箱]"), e);
+            Check("循环解析不再当任务跑，说明去哪开", e.Contains("“常驻”页"), e);
+            Check("常驻开关告诉这次启动的游戏一次", File.ReadAllLines(Path.Combine(root, "resident.log")).Length == 1);
             Check("存下结果和日志", Directory.GetFiles(Path.Combine(app, "local", "runs")).Length == 1 && Directory.GetFiles(Path.Combine(app, "local", "logs"), "*-cli.log").Length == 1);
             (code, o, e) = Cli("--bogus");
             Check("参数不对", code == 64 && e.Contains("--bogus"), code + e);

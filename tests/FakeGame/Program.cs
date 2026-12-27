@@ -14,7 +14,7 @@ namespace AliceGearAssistant.FakeGame
     /// 假游戏，给启动器测试用：有同名进程、同类名的窗口、真的插件接口，任务只是做做样子。
     /// 同目录的 scenario.txt 决定演哪一出：
     ///   normal 都正常　crash 第一次跑到解析时闪退　crashloop 每次都闪退　restart 第一次报断线　dialog 弹系统消息框直到出现 dismiss 文件
-    ///   hang 卡死　noplugin 插件没加载　blocked 要人处理　slow 每步慢一点　quitstuck 退不掉
+    ///   hang 卡死　noplugin 插件没加载　blocked 要人处理　slow 每步慢一点　quitstuck 退不掉　oldplugin 没有常驻功能的旧插件
     /// </summary>
     static class Program
     {
@@ -42,7 +42,8 @@ namespace AliceGearAssistant.FakeGame
                 SelfCheck = () => new List<object> { Api.Map("name", "主页", "ok", true, "detail", ""), Api.Map("name", "选拔页", "ok", scenario != "selfcheck", "detail", "找不到按钮") },
                 Quit = () => quit = scenario != "quitstuck",
             };
-            var server = new HttpServer(r => main.Run(() => api.Handle(r)));
+            var resident = new FakeResident(runner);
+            var server = new HttpServer(r => main.Run(() => resident.Handle(r, api.Handle)));
             server.Start();
             var session = Path.Combine(runtime, "session.json");
             var version = FileVersionInfo.GetVersionInfo(typeof(Runner).Assembly.Location).ProductVersion.Split('+')[0];

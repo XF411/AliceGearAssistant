@@ -20,7 +20,7 @@ namespace AliceGearAssistant.Launcher
 
         /// <summary>空表示自动找。</summary>
         public string GameDir = "";
-        public bool Minimize = true, Restart = true, ExitGame, ScheduleOn;
+        public bool Minimize = true, Restart = true, ExitGame, ScheduleOn, CheckUpdates = true;
         public string ScheduleTime = "07:00";
         /// <summary>看板角色，1～11。</summary>
         public int Navigator = 9;
@@ -28,6 +28,10 @@ namespace AliceGearAssistant.Launcher
         public Dictionary<string, object> Tasks = new Dictionary<string, object>();
         /// <summary>原样传给插件的任务选项，例如 {"enter":{"fullDownload":true}}。</summary>
         public Dictionary<string, object> Options = new Dictionary<string, object>();
+        /// <summary>“常驻”页的三个开关，名字和接口里的一样。</summary>
+        public Dictionary<string, object> Resident = new Dictionary<string, object> { ["analyze"] = false, ["battle"] = false, ["mute"] = true };
+        /// <summary>常驻开关已经告诉过哪个游戏进程。重开本程序后认得出是同一个，不会盖掉玩家在游戏里改的。</summary>
+        public string ResidentSentTo = "";
         /// <summary>上次连上插件时拿到的任务列表。</summary>
         public List<TaskInfo> Known = Plan.Fallback;
 
@@ -67,9 +71,17 @@ namespace AliceGearAssistant.Launcher
             s.ScheduleOn = o.Flag("scheduleOn");
             if (Schedule.TryParse(o.Text("scheduleTime"), out _)) s.ScheduleTime = o.Text("scheduleTime");
             if (o.Number("navigator") is double n && n >= 1 && n <= Art.Characters) s.Navigator = (int)n;
+            s.CheckUpdates = o.Flag("checkUpdates", true);
             s.Tasks = o.Get("tasks") as Dictionary<string, object> ?? s.Tasks;
             s.Options = o.Get("options") as Dictionary<string, object> ?? s.Options;
-            var known = o.Items("known").ConvertAll(TaskInfo.From);
+            // 循环解析和最小化静音以前是日常的任务和选项。没存过常驻开关的才搬，所以只搬一次
+            var enter = s.Options.Get("enter") as Dictionary<string, object>;
+            var resident = o.Get("resident") ?? new Dictionary<string, object> { ["analyze"] = s.Tasks.Get(Plan.Retired), ["mute"] = enter.Get("muteMinimized") };
+            foreach (var key in s.Resident.Keys.ToList()) s.Resident[key] = resident.Flag(key, (bool)s.Resident[key]);
+            s.ResidentSentTo = o.Text("residentSentTo");
+            s.Tasks.Remove(Plan.Retired);
+            enter?.Remove("muteMinimized");
+            var known = o.Items("known").ConvertAll(TaskInfo.From).Where(t => t.Id != Plan.Retired).ToList();
             if (known.Count > 0 && !known.Any(t => t.Id == "auto_battle" && t.Name == "用掉每日戦術計画書")) s.Known = known;
             return s;
         }
@@ -77,6 +89,7 @@ namespace AliceGearAssistant.Launcher
         public void Save() => Files.Write(FilePath, Json.Write(new Dictionary<string, object>
         {
             ["gameDir"] = GameDir, ["minimize"] = Minimize, ["restart"] = Restart, ["exitGame"] = ExitGame, ["scheduleOn"] = ScheduleOn, ["scheduleTime"] = ScheduleTime, ["navigator"] = (double)Navigator,
+            ["checkUpdates"] = CheckUpdates, ["resident"] = Resident, ["residentSentTo"] = ResidentSentTo,
             ["tasks"] = Tasks, ["options"] = Options, ["known"] = Known.ConvertAll(t => t.ToJson()),
         }));
     }

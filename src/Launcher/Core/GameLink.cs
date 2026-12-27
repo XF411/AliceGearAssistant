@@ -23,6 +23,8 @@ namespace AliceGearAssistant.Launcher
         public bool Minimized;
         /// <summary>最近一次读到的状态；没连上过是 null，没响应时是旧的。</summary>
         public PluginStatus Status;
+        /// <summary>什么时候问的状态。在它之后改过的东西，这份状态里还是旧的。</summary>
+        public TimeSpan AskedAt;
         /// <summary>插件没连上时是 null。</summary>
         public PluginClient Client;
         /// <summary>正弹着的系统消息框。</summary>
@@ -98,6 +100,7 @@ namespace AliceGearAssistant.Launcher
             if (session == null) { client = null; status = null; return s; }
             if (client == null || client.Session.Token != session.Token) { client = new PluginClient(session); status = null; logAt = 0; Moved("new"); answeredAt = progressAt; }
             s.Client = client;
+            s.AskedAt = Steady.Now;
 
             try
             {

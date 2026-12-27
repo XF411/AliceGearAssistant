@@ -67,6 +67,27 @@ namespace AliceGearAssistant.Launcher
 
         public static void Restore(IntPtr window) => ShowWindowAsync(window, 9);
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct Box { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MonitorInfo { public int Size; public Box All, Work; public uint Flags; }
+
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+        [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Box box);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+        /// <summary>把窗口收进 beside 所在的那块屏幕，太大就缩小。不激活。</summary>
+        public static void KeepOnScreen(IntPtr window, IntPtr beside)
+        {
+            var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
+            if (!GetMonitorInfo(MonitorFromWindow(beside, 0), ref info) || !GetWindowRect(window, out var now)) return;
+            int width = Math.Min(now.Right - now.Left, info.Work.Right - info.Work.Left), height = Math.Min(now.Bottom - now.Top, info.Work.Bottom - info.Work.Top);
+            int x = Math.Max(info.Work.Left, Math.Min(now.Left, info.Work.Right - width)), y = Math.Max(info.Work.Top, Math.Min(now.Top, info.Work.Bottom - height));
+            SetWindowPos(window, IntPtr.Zero, x, y, width, height, 0x0004 /* 不改前后顺序 */ | 0x0010 /* 不激活 */);
+        }
+
         /// <summary>任务运行期间不让电脑自动睡眠（屏幕照常可以关）。</summary>
         public static void KeepAwake(bool on) => SetThreadExecutionState(0x80000000 | (on ? 1u : 0u));
 

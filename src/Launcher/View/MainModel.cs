@@ -19,6 +19,7 @@ namespace AliceGearAssistant.Launcher
         readonly Journal log = new Journal();
         readonly GameLink link;
         readonly DailyRunLimits limits;
+        readonly ResidentSync resident;
         DailyRun run;
         RunReport last;
         GameFolder folder;
@@ -44,6 +45,9 @@ namespace AliceGearAssistant.Launcher
             Characters = Enumerable.Range(1, Art.Characters).Select(i => new CharacterItem(i) { On = i == settings.Navigator }).ToArray();
             FilteredLogs = new ListCollectionView(Logs) { Filter = l => LogLevel == "all" || ((LogLine)l).Level == "error" || LogLevel == "warn" && ((LogLine)l).Level == "warn" };
             Art.Now.PropertyChanged += (_, __) => { Changed(nameof(LinkImage)); Changed(nameof(CharacterImage)); Changed(nameof(HasCharacters)); };
+            resident = new ResidentSync(settings, log, Save);
+            resident.Changed += () => { ShowResidents(); ShowNotice(link.Now); Refresh(); };
+            Residents = AllResidents();
             link = new GameLink(() => folder, log);
             link.Updated += Update;
             CheckFolder();
@@ -117,6 +121,8 @@ namespace AliceGearAssistant.Launcher
             LinkText = folder == null ? "没找到游戏" : s.State == LinkState.NoGame ? "游戏没开" : s.State == LinkState.NoPlugin ? "插件还没连上" : s.State == LinkState.Silent ? "游戏没有响应" : "已连接";
             linkLevel = s.State == LinkState.Ready ? 3 : s.State == LinkState.NoPlugin ? 2 : s.State == LinkState.Silent ? 1 : 0;
             Clock = DateTime.Now.ToString("HH:mm");
+            resident.Follow(s);
+            ShowResidents();
             runningSince = IsRunning ? runningSince ?? Steady.Now : (TimeSpan?)null;
             WatchOthers(s);
             ShowRun(s);
@@ -291,6 +297,8 @@ namespace AliceGearAssistant.Launcher
             else if (s.State == LinkState.Silent && s.Quiet.TotalSeconds > 20) { title = "游戏没有响应"; text = $"已经 {Span(s.Quiet.TotalSeconds)}没有响应。可能在加载，也可能卡住了。"; }
             else if (PluginRunning && s.Quiet.TotalMinutes >= 5) { title = "好一会儿没有进展了"; text = $"已经 {Span(s.Quiet.TotalSeconds)}没有进展，停在“{s.Status.Step}”。可以看一眼游戏画面。"; if (HasWindow) Offer(ShowGameLabel, ShowGame); }
             else if (s.Status?.Broken.Count > 0 && mood == "ready") { title = "有几项任务停用了"; text = "插件自检有不正常的地方，多半是游戏更新了：" + string.Join("；", s.Status.Broken); }
+            else if (resident.TooOld && (mood == "ready" || mood == "done")) { title = "先更新插件"; text = "游戏里的插件是旧版，“常驻”页的功能用不了。请关掉游戏，到“选项”页点“更新”，再开游戏。"; }
+            else if ((mood == "ready" || mood == "done") && Residents.FirstOrDefault(r => r.State == "blocked") is ResidentItem stuck) { title = stuck.Name + "停下了"; text = stuck.Detail; }
             // 占不了提示条的也要留个记录
             var failing = s.Status?.Broken.Count > 0 ? string.Join("；", s.Status.Broken) : null;
             if (failing != null && failing != saidBroken) log.Warn("插件自检有不正常的地方，多半是游戏更新了，相关任务已停用：" + failing);
@@ -347,6 +355,33 @@ namespace AliceGearAssistant.Launcher
             Tasks.Clear();
             FillTasks();
             Save();
+        }
+
+        // ───── 常驻 ─────
+
+        /// <summary>和日常分开、随时能开关的功能。</summary>
+        public ResidentItem[] Residents { get; }
+
+        ResidentItem[] AllResidents() => new[]
+        {
+            new ResidentItem(resident, "analyze", "analyze", "\uE721", "循环解析", "有空槽、有贝壳就放上，同星优先。不用电池，不付费加速，不出售。"),
+            new ResidentItem(resident, "battle", "auto_battle", "\uE945", "战斗辅助", "自己选关进入单人战斗后，自动射击、侧移、用技能、叫支援。点一下鼠标，这一场就交给你。游戏里按 Ctrl+F8 也能开关。联机和指挥官模式不可用。"),
+            new ResidentItem(resident, "mute", null, "\uE74F", "最小化静音", "游戏最小化就静音，还原就恢复，不管有没有任务在跑。只静音游戏，不开本程序时也有效。"),
+        };
+
+        void ShowResidents() { foreach (var r in Residents) r.Update(link.Now.State); }
+
+        // ───── 检查新版本 ─────
+
+        public bool CheckUpdates { get => settings.CheckUpdates; set { settings.CheckUpdates = value; Save(); Changed(); } }
+
+        /// <summary>比当前新的每一版，从新到旧。关掉了就不发请求。</summary>
+        public Task<List<Release>> FindUpdates() => settings.CheckUpdates ? UpdateCheck.Find(log) : Task.FromResult(new List<Release>());
+
+        public void OpenReleases()
+        {
+            try { UpdateCheck.OpenPage(); }
+            catch (UserError e) { Failed(e.Message); }
         }
 
         // ───── 开始和停止 ─────
@@ -455,7 +490,6 @@ namespace AliceGearAssistant.Launcher
             new OptionItem(settings, Save, "auto_battle", "evenIfFull", true, "曜日活动达到持有上限也出击", "超出的金币、贝壳会丢掉；关掉就停下来告诉你"),
             new OptionItem(settings, Save, "auto_battle", "regularBattle", false, "每日票用完后普通出击补关", "使用单人支援。战败放弃本场掉落，不续关"),
             new OptionItem(settings, Save, "private_multi", "evenIfFull", true, "单人联机达到持有上限也出击", "超出的金币、能量等会丢失。关闭后在容量提示处停止"),
-            new OptionItem(settings, Save, "enter", "muteMinimized", true, "任务期间最小化静音", "只静音游戏，还原窗口或任务结束后恢复"),
             new OptionItem(settings, Save, "story", "skipStory", true, "推主线：跳过剧情", "用游戏自带的跳过；关掉就一句一句点过去"),
             new OptionItem(settings, Save, "enter", "followGuides", true, "进主页：自动走完新功能引导", "引导会挡住主页；关掉就停下等你自己走"),
             new OptionItem(settings, Save, "enter", "fullDownload", false, "进主页：一次下完全部游戏资源", "关掉就只下必需的，其余用到时再下"),

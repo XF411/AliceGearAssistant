@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.IO;
@@ -32,6 +33,7 @@ namespace AliceGearAssistant.Launcher
             Deactivated += (_, __) => CommitFocused();
             PreviewMouseDown += (_, e) => { if (Keyboard.FocusedElement is TextBox box && !box.IsMouseOver) CommitFocused(); };
             Loaded += async (_, __) => await model.Watch();
+            ContentRendered += async (_, __) => ShowUpdates(await model.FindUpdates());
             Activated += (_, __) => model.CheckFolder();
             model.Logs.CollectionChanged += (_, e) => { FollowLog(logList, e); FollowLog(fullLog, e); };
             // 每换一项，让正在跑的那项露出来
@@ -48,6 +50,22 @@ namespace AliceGearAssistant.Launcher
         {
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Activate();
+        }
+
+        /// <summary>有新版本就弹窗。它不挡住主窗口，定时的日常照样能开始。</summary>
+        void ShowUpdates(List<Release> found)
+        {
+            // 查的时候可能已经把程序关了
+            if (found.Count == 0 || !IsVisible) return;
+            if (WindowState != WindowState.Minimized) { new UpdateWindow(this, model, found).Show(); return; }
+            // 最小化着就等人把窗口叫出来再弹
+            void Later(object sender, EventArgs e)
+            {
+                if (WindowState == WindowState.Minimized) return;
+                StateChanged -= Later;
+                new UpdateWindow(this, model, found).Show();
+            }
+            StateChanged += Later;
         }
 
         /// <summary>日志停在底部时跟着滚；人往上翻看时不打扰。</summary>
@@ -93,8 +111,8 @@ namespace AliceGearAssistant.Launcher
             // 初始化时第一个页签先于标题创建
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                pageTitle.Text = dailyTab.IsChecked == true ? "日常" : optionTab.IsChecked == true ? "选项" : "日志";
-                pageEn.Text = dailyTab.IsChecked == true ? "DAILY SUPPORT" : optionTab.IsChecked == true ? "SYSTEM OPTION" : "OPERATION LOG";
+                pageTitle.Text = dailyTab.IsChecked == true ? "日常" : residentTab.IsChecked == true ? "常驻" : optionTab.IsChecked == true ? "选项" : "日志";
+                pageEn.Text = dailyTab.IsChecked == true ? "DAILY SUPPORT" : residentTab.IsChecked == true ? "ALWAYS ON" : optionTab.IsChecked == true ? "SYSTEM OPTION" : "OPERATION LOG";
                 if (logTab.IsChecked == true) ToEnd(fullLog);
             }), System.Windows.Threading.DispatcherPriority.Loaded);
         }

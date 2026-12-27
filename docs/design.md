@@ -72,6 +72,11 @@
 - 重启接着跑：游戏进程没了，或结果里有 `restart`。最多 2 次。已有结果的任务不重跑，中断的那一项重做，所以任务开头都要先读数据，不能假设从零开始。
 - 看门：类名 `#32770` 的系统消息框立刻提示；5 分钟没有进展给警告；10 分钟没有响应就结束这一轮并写明原因。不强行结束游戏进程。
 - 每个要跑的任务在报告里都有一条，没轮到的写 `skipped` 和原因。
+- “常驻”页的三个开关（`Core/ResidentSync.cs`）：每连上一个新的游戏进程（按进程号加端口认），把三个一起 `POST /resident` 一次；之后以 `/status` 为准，玩家在游戏里改了就跟着改并保存。在启动器里点一下只发改的那个。发送之前问到的 `/status` 是旧的，不采用。没有回应就等下一次看到游戏时再发；404 是插件太旧，提示更新，不再重试。重开启动器、游戏还是同一个时不重发，免得盖掉在游戏里改的。命令行只发给自己启动的游戏。
+- 旧设置里 `tasks.analyze_loop` 和 `options.enter.muteMinimized` 在读取时搬到 `resident.analyze`、`resident.mute`，存过 `resident` 以后不再搬。旧插件的任务列表里还有 `analyze_loop`，读到就去掉。
+- 检查新版本（`Core/UpdateCheck.cs`）：窗口显示后在后台查一次，命令行不查，“选项”页关掉后不发请求。`GET https://api.github.com/repos/XF411/AliceGearAssistant/releases?per_page=100&page=N`，请求头只有 `Accept` 和写着产品名的 `User-Agent`。翻到不比当前新的版本，或某页不满 100 条为止，最多 10 页。任何一页失败、看不懂，或者 10 页还没到头，都整个当没查到，只在日志里留一行：宁可不提示，也不给缺了几版的清单。跳过草稿和认不出版本号的标签；当前是正式版时跳过测试版。
+- 发布说明（`Core/ReleaseNotes.cs`）只当普通文字：有“更新内容”标题就取那一段，没有就取整篇并去掉校验值。只去掉加粗、代码和链接标记，不认识的原样显示。
+- 更新窗口（`UpdateWindow.xaml`）属于主窗口但不是模态的，主窗口不在前台时不抢焦点，最小化着就等还原后再弹。“确定”打开写死的发布页地址，不用接口返回的。
 - 设置、日志、每轮报告在 `%LOCALAPPDATA%\AliceGearAssistant`（`settings.json`、`logs/`、`runs/`）；程序旁边有 `local/` 文件夹时改放那里。
 - 插件和 BepInEx 官方压缩包嵌在 exe 里，`Core/Installer.cs` 负责装、修、卸：先写临时文件再一起换上，出错还原；装过什么记在插件目录的 `installed.json`，卸载只删记下的。游戏目录写不进时以管理员身份重开自己，并给 BepInEx 要写的几处放开普通用户权限，因为 DMM 用普通权限开游戏。提权进程做不成时，把原因写进 `--note` 指定的临时文件带回来。
 - 和汉化（AliceGearZhCN）共用 BepInEx：谁装的记在谁的 `installed.json`。先卸载的一方如果发现对方还在，就把清单并进对方的记录，由最后卸载的一方删干净。
@@ -89,15 +94,15 @@
 | 5 | 游戏里已经有一轮在跑 |
 | 64 | 参数不对 |
 
-测试（`tests/Launcher.Tests`）用 `tests/FakeGame` 代替游戏：它用插件里真正的接口代码，任务是假的。环境变量 `AGA_LAUNCH_TARGET` 把启动地址换成假游戏，只给测试用。
+测试（`tests/Launcher.Tests`）用 `tests/FakeGame` 代替游戏：它用插件里真正的接口代码，任务和 `/resident` 是假的。发布列表也是编的，测试不联网。环境变量 `AGA_LAUNCH_TARGET` 把启动地址换成假游戏，只给测试用。
 
 ## 每日任务
 
 登录奖励和ギアオク在日本时间 15:00 换日，每日任务在日本时间 0:00 到期（实测接口返回的 `endAt`）。定时时应考虑任务时长，避免跨过重置点。顺序：
 
-`enter`（进主页并清弹窗）→ `inbox` → `free_gacha`（只点 `freePlayBtn_`）→ `gear_shop_free` → `analyze` → `auto_battle`（曜日活动）→ `private_multi` → `analyze` → `story` → `analyze_loop` → `beginner_claim` → `mission_claim` → `inbox` → `verify`（读每日任务数据，逐条列出没完成的和原因）。
+`enter`（进主页并清弹窗）→ `inbox` → `free_gacha`（只点 `freePlayBtn_`）→ `gear_shop_free` → `analyze` → `auto_battle`（曜日活动）→ `private_multi` → `analyze` → `story` → `beginner_claim` → `mission_claim` → `inbox` → `verify`（读每日任务数据，逐条列出没完成的和原因）。
 
-其中 `private_multi`、`story` 和 `analyze_loop` 默认关闭。开启循环解析时，在等待之前先执行一遍已勾选的 `beginner_claim`、`mission_claim`、`inbox`，以免战斗奖励被长等待拖过重置时间。显式传入的任务序列保留调用方顺序。
+其中 `private_multi` 和 `story` 默认关闭。显式传入的任务序列保留调用方顺序。循环解析是常驻功能，不在日常里。
 
 - `beginner_claim`、`mission_claim`：领了会超过持有上限的不领，列在结果里。
 - `free_gacha`：要自己选奖励的、能反复重抽的、在合集里的免费选拔不抽，提示手动。

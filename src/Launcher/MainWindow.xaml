@@ -190,6 +190,44 @@
         </Grid>
       </Grid>
 
+      <!-- 常驻 -->
+      <ScrollViewer x:Name="residentPage" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="{Binding IsChecked, ElementName=residentTab, Converter={StaticResource Show}}">
+        <StackPanel Margin="18,12,18,12">
+          <HeaderedContentControl Style="{StaticResource Sec}" Header="常驻功能" Tag="ALWAYS ON" />
+          <TextBlock Text="随时可以开关，打开后一直有效，和日常分开。日常在跑或者你在操作时会先让开。" Style="{StaticResource SoftText}" FontSize="12" TextWrapping="Wrap" Margin="9,8,4,4" />
+          <ItemsControl ItemsSource="{Binding Residents}" Focusable="False">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <HeaderedContentControl Style="{StaticResource Row}" Margin="7,6,0,0">
+                  <HeaderedContentControl.Header>
+                    <DockPanel Margin="0,7">
+                      <Grid Width="46" Margin="0,0,12,0">
+                        <TextBlock x:Name="glyph" Text="{Binding Glyph}" FontFamily="{StaticResource Glyphs}" FontWeight="Normal" FontSize="26" Foreground="#4259D6" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                        <Image Source="{Binding Icon}" MaxWidth="46" MaxHeight="46" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" />
+                      </Grid>
+                      <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="ExtraBold" />
+                        <TextBlock Text="{Binding Desc}" Style="{StaticResource SoftText}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,6" />
+                        <DockPanel>
+                          <a:CutBox Fill="{Binding Fill}" Cut="0,0,5,0" Width="66" Height="18" VerticalAlignment="Top">
+                            <TextBlock Text="{Binding Label}" FontSize="11.5" FontWeight="ExtraBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                          </a:CutBox>
+                          <TextBlock Text="{Binding Detail}" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center" Margin="9,0,0,0" AutomationProperties.LiveSetting="Polite" />
+                        </DockPanel>
+                      </StackPanel>
+                    </DockPanel>
+                  </HeaderedContentControl.Header>
+                  <CheckBox IsChecked="{Binding On}" Margin="8,0,4,0" AutomationProperties.Name="{Binding Name}" />
+                </HeaderedContentControl>
+                <DataTemplate.Triggers>
+                  <DataTrigger Binding="{Binding Icon}" Value="{x:Null}"><Setter TargetName="glyph" Property="Visibility" Value="Visible" /></DataTrigger>
+                </DataTemplate.Triggers>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </ScrollViewer>
+
       <!-- 选项 -->
       <ScrollViewer x:Name="optionPage" VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="{Binding IsChecked, ElementName=optionTab, Converter={StaticResource Show}}">
         <Grid Margin="18,12,18,12">
@@ -216,7 +254,6 @@
                 <RepeatButton Style="{StaticResource Arrow}" Tag="M0,0L6,6L0,12" Click="MoreStages" AutomationProperties.Name="多一关" />
               </StackPanel>
             </HeaderedContentControl>
-            <TextBlock Margin="10,10,5,4" TextWrapping="Wrap" Style="{StaticResource SoftText}" Text="手选单人战斗后按 Ctrl+F8 开启辅助。再按一次或点击鼠标接管。每场单独开启，联机和指挥官模式不可用。" />
             <HeaderedContentControl Style="{StaticResource Sec}" Header="看板角色" Tag="NAVIGATOR" Margin="0,12,0,0" Visibility="{Binding HasCharacters, Converter={StaticResource Show}}" />
             <Border Background="{StaticResource Dots}" BorderBrush="{StaticResource Frame}" BorderThickness="2" CornerRadius="3" Margin="7,8,0,4" Visibility="{Binding HasCharacters, Converter={StaticResource Show}}">
               <Border BorderBrush="#6B7594" BorderThickness="1" Padding="3,8,3,0">
@@ -252,6 +289,10 @@
             <HeaderedContentControl Style="{StaticResource Row}">
               <HeaderedContentControl.Header><StackPanel><TextBlock Text="游戏中途退出时，重启并接着跑" /><TextBlock Text="最多重启 2 次，已经做完的任务不会重跑" Style="{StaticResource SoftText}" TextWrapping="Wrap" /></StackPanel></HeaderedContentControl.Header>
               <CheckBox IsChecked="{Binding Restart}" AutomationProperties.Name="游戏中途退出时重启并接着跑" />
+            </HeaderedContentControl>
+            <HeaderedContentControl Style="{StaticResource Row}">
+              <HeaderedContentControl.Header><StackPanel><TextBlock Text="启动时检查新版本" /><TextBlock Text="只向 GitHub 查询发布页，不上传任何内容" Style="{StaticResource SoftText}" TextWrapping="Wrap" /></StackPanel></HeaderedContentControl.Header>
+              <CheckBox IsChecked="{Binding CheckUpdates}" AutomationProperties.Name="启动时检查新版本" />
             </HeaderedContentControl>
             <HeaderedContentControl Style="{StaticResource Sec}" Header="环境" Tag="SETUP" Margin="0,12,0,3" />
             <HeaderedContentControl Style="{StaticResource Row}">
@@ -289,6 +330,7 @@
       <Rectangle Height="8" VerticalAlignment="Top" Margin="0,-8,0,0" IsHitTestVisible="False"><Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#00000000" Offset="0" /><GradientStop Color="#33000000" Offset="1" /></LinearGradientBrush></Rectangle.Fill></Rectangle>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="14,0,0,0">
         <RadioButton x:Name="dailyTab" Style="{StaticResource Nav}" Content="日常" ToolTip="TASKING" a:Look.Glyph="&#xE9D5;" Tag="{Binding [nav_daily], Source={x:Static a:Art.Now}}" ToolTipService.IsEnabled="False" Checked="ShowPage" IsChecked="True" />
+        <RadioButton x:Name="residentTab" Style="{StaticResource Nav}" Content="常驻" ToolTip="ALWAYS ON" a:Look.Glyph="&#xE895;" Tag="{Binding [nav_resident], Source={x:Static a:Art.Now}}" ToolTipService.IsEnabled="False" Checked="ShowPage" />
         <RadioButton x:Name="optionTab" Style="{StaticResource Nav}" Content="选项" ToolTip="OPTION" a:Look.Glyph="&#xE713;" Tag="{Binding [nav_option], Source={x:Static a:Art.Now}}" ToolTipService.IsEnabled="False" Checked="ShowPage" />
         <RadioButton x:Name="logTab" Style="{StaticResource Nav}" Content="日志" ToolTip="LOG" a:Look.Glyph="&#xE8A5;" Tag="{Binding [nav_log], Source={x:Static a:Art.Now}}" ToolTipService.IsEnabled="False" Checked="ShowPage" />
       </StackPanel>

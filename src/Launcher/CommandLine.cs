@@ -126,7 +126,16 @@ namespace AliceGearAssistant.Launcher
             var log = new Journal("-cli");
             log.Added += line => Console.Error.WriteLine(line);
             var ids = tasks?.Split(new[] { ',', '，' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim()).ToList();
+            if (ids?.RemoveAll(id => id == Plan.Retired) > 0) log.Warn("循环解析已经改成常驻功能，不再当任务跑。请在界面的“常驻”页打开");
             var link = new GameLink(settings.Folder, log);
+            // 常驻开关只告诉这次启动的游戏：早就开着的，玩家可能已经在游戏里改过
+            var resident = new ResidentSync(settings, log, () => { });
+            var fresh = false;
+            link.Updated += () =>
+            {
+                if (link.Now.State == LinkState.NoGame) fresh = true;
+                if (fresh) resident.Follow(link.Now);
+            };
             var done = false;
             var watching = link.Watch(() => done);
             var report = await new DailyRun(link, settings, log).Go(known => ids ?? Plan.Daily(known, settings.IsOn), exit);

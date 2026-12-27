@@ -108,13 +108,180 @@ namespace AliceGearAssistant.Launcher.Tests
             window.Close();
         }
 
+        /// <summary>检查新版本的窗口、常驻页、选项页。单独一组，存图时不用跑整套。</summary>
+        public static void Pages(string shotDir, string artDir, Action<string> prepare, Action stop) => Start(shotDir, artDir, prepare, (root, fresh) => Pages(root, fresh, stop));
+
+        static void Pages(string root, Action<string> fresh, Action stop)
+        {
+            // ───── 检查新版本 ─────
+            fresh("normal");
+            new Settings { GameDir = root }.Save();
+            var asked = new System.Collections.Generic.List<int>();
+            var opened = new System.Collections.Generic.List<string>();
+            var (fetch, browse, current) = (UpdateCheck.Fetch, UpdateCheck.Browse, UpdateCheck.Current);
+            UpdateCheck.Browse = opened.Add;
+            UpdateCheck.Current = "0.1.0-beta.3";
+            UpdateWindow Popup() => window.OwnedWindows.OfType<UpdateWindow>().SingleOrDefault();
+            string Texts(UpdateWindow w) => string.Join("\n", Find<TextBlock>(w).Select(t => t.Text));
+
+            UpdateCheck.Fetch = UpdateTests.Serve(Sample(1), asked);
+            Open();
+            Until("有新版本就弹窗", () => Popup() != null, 5);
+            var popup = Popup();
+            Program.Check("写明当前和最新", Texts(popup).Contains("当前 0.1.0-beta.3，最新 0.1.0-beta.4"), Texts(popup));
+            Program.Check("不抢焦点，也不挡住主窗口", !popup.ShowActivated && !popup.IsActive && window.IsEnabled && model.CanStart);
+            Shot("更新-一版", on: popup);
+            Tab("optionTab");
+            Program.Check("开着它主窗口照样能用", window.FindName("optionPage") is ScrollViewer page && page.IsVisible);
+            Click("取消", popup);
+            Program.Check("取消就关掉，什么都不做", Popup() == null && model.CheckUpdates && opened.Count == 0);
+            window.Close();
+            Program.Check("启动一次只查一次", asked.Count == 1, asked.Count.ToString());
+
+            UpdateCheck.Fetch = UpdateTests.Serve(Sample(30), asked);
+            Open();
+            popup = Popup();
+            Program.Check("下次启动还会提示", popup != null);
+            var scroll = (ScrollViewer)popup.FindName("scroll");
+            var seen = Texts(popup);
+            Program.Check("30 版全在里面", Enumerable.Range(4, 30).All(i => seen.Contains("0.1.0-beta." + i + "\n")) && scroll.ScrollableHeight > 0);
+            Program.Check("没有一行被截短或伸到外面", Find<TextBlock>(scroll).All(t => t.TextTrimming == TextTrimming.None && t.TransformToAncestor(scroll).Transform(new Point(t.ActualWidth, 0)).X <= scroll.ViewportWidth + 1));
+            Shot("更新-30版-开头", on: popup);
+            scroll.ScrollToEnd();
+            Wait(0.2);
+            var bottom = Find<TextBlock>(scroll).Last(t => t.Text.Length > 0);
+            Program.Check("能滚到最后一行", bottom.TransformToAncestor(scroll).Transform(new Point(0, bottom.ActualHeight)).Y <= scroll.ActualHeight, bottom.Text);
+            Shot("更新-30版-滚到底", on: popup);
+            popup.Width = popup.MinWidth;
+            popup.Height = popup.MinHeight;
+            Wait(0.2);
+            var body = (FrameworkElement)popup.Content;
+            Program.Check("缩到最小，按钮和勾选框都在", Find<Button>(popup).Cast<FrameworkElement>().Concat(Find<CheckBox>(popup)).All(b => new Rect(0, 0, body.ActualWidth, body.ActualHeight).Contains(b.TransformToAncestor(body).TransformBounds(new Rect(b.RenderSize)))) && scroll.ActualHeight > 60, scroll.ActualHeight.ToString());
+            Shot("更新-最小", on: popup);
+            ((CheckBox)popup.FindName("never")).IsChecked = true;
+            Click("取消", popup);
+            Program.Check("勾了“不再提示”，点取消也算数", !model.CheckUpdates && !Settings.Load().CheckUpdates && opened.Count == 0);
+            window.Close();
+
+            asked.Clear();
+            Open();
+            Program.Check("关掉以后一个请求都不发", Popup() == null && asked.Count == 0);
+            Tab("optionTab");
+            var again = Find<CheckBox>(window).Single(c => c.IsVisible && System.Windows.Automation.AutomationProperties.GetName(c) == "启动时检查新版本");
+            Program.Check("选项页看得到已经关了", again.IsChecked == false);
+            again.IsChecked = true;
+            Program.Check("能在选项页找回来", Settings.Load().CheckUpdates);
+            Shot("选项");
+            window.Close();
+
+            Open();
+            Click("确定", Popup());
+            Program.Check("确定打开发布页并关窗", Popup() == null && opened.SingleOrDefault() == "https://github.com/XF411/AliceGearAssistant/releases" && model.CheckUpdates, string.Join(",", opened));
+            window.Close();
+
+            // 查到时窗口正最小化着：等人叫出来再弹
+            var answer = new System.Threading.Tasks.TaskCompletionSource<string>();
+            UpdateCheck.Fetch = _ => answer.Task;
+            Open();
+            var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            ShowWindow(handle, 7 /* 最小化，不激活 */);
+            answer.SetResult(UpdateTests.Serve(Sample(1))(1).Result);
+            Wait(0.5);
+            Program.Check("最小化时先不弹", window.WindowState == WindowState.Minimized && Popup() == null);
+            ShowWindow(handle, 4 /* 还原，不激活 */);
+            Until("还原后弹出来", () => Popup() != null, 3);
+            window.Close();
+
+            // 靠着屏幕边、比屏幕还大时，都要收进屏幕里。用完全透明的窗口试
+            var room = SystemParameters.WorkArea;
+            var ghost = new Window { WindowStyle = WindowStyle.None, AllowsTransparency = true, Opacity = 0, ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = room.Right - 100, Top = room.Bottom - 80, Width = 640, Height = 600 };
+            ghost.Show();
+            var ghostHandle = new System.Windows.Interop.WindowInteropHelper(ghost).Handle;
+            var keep = typeof(MainWindow).Assembly.GetType("AliceGearAssistant.Launcher.Native").GetMethod("KeepOnScreen");
+            bool Inside() { Wait(0.1); return ghost.Left >= room.Left - 1 && ghost.Top >= room.Top - 1 && ghost.Left + ghost.ActualWidth <= room.Right + 1 && ghost.Top + ghost.ActualHeight <= room.Bottom + 1; }
+            keep.Invoke(null, new object[] { ghostHandle, ghostHandle });
+            Program.Check("伸出屏幕的窗口挪回来", Inside() && ghost.ActualHeight == 600, new Rect(ghost.Left, ghost.Top, ghost.ActualWidth, ghost.ActualHeight).ToString());
+            ghost.Height = room.Height + 300;
+            Wait(0.1);
+            keep.Invoke(null, new object[] { ghostHandle, ghostHandle });
+            Program.Check("比屏幕高的窗口缩进来", Inside(), new Rect(ghost.Left, ghost.Top, ghost.ActualWidth, ghost.ActualHeight).ToString());
+            ghost.Close();
+
+            // 什么怪内容都不能让程序出错
+            UpdateCheck.Fetch = UpdateTests.Serve(new[] { UpdateTests.Item("v0.1.0-beta.5", "<b>粗</b> <color=red>红</color>\n{Binding X}\n\ud800 \u0000\u202e 反 " + new string('长', 30000) + "\n" + new string('w', 5000)), UpdateTests.Item("v0.1.0-beta.4") });
+            Open();
+            Program.Check("怪内容只当文字显示", Popup() != null && Texts(Popup()).Contains("<b>粗</b> <color=red>红</color>") && Texts(Popup()).Contains("这一版没有写修改内容"));
+            ((CheckBox)Popup().FindName("never")).IsChecked = true;
+            window.Close();
+            Program.Check("直接关掉主窗口，勾选也算数", !Settings.Load().CheckUpdates);
+            new Settings { GameDir = root }.Save();
+            (UpdateCheck.Fetch, UpdateCheck.Browse, UpdateCheck.Current) = (fetch, browse, current);
+
+            // ───── 常驻 ─────
+            Open();
+            Tab("residentTab");
+            ResidentItem Row(string key) => model.Residents.Single(r => r.Key == key);
+            string States() => string.Join(",", model.Residents.Select(r => r.State + ":" + r.Detail));
+            Program.Check("默认只开静音，没开游戏时写明什么时候生效", !Row("analyze").On && !Row("battle").On && Row("mute").On && Row("mute").Detail == "游戏启动后生效" && Row("analyze").Label == "已关闭", States());
+            Row("analyze").On = true;
+            Program.Check("没开游戏也能先开", Settings.Load().Resident["analyze"] is true && Row("analyze").Detail == "游戏启动后生效", States());
+            Shot("常驻-没开游戏");
+            Process.Start(new ProcessStartInfo(Path.Combine(root, "alice_main.exe")) { UseShellExecute = false, WorkingDirectory = root }).Dispose();
+            var sent = Path.Combine(root, "resident.log");
+            Until("连上后把开关发过去", () => Row("analyze").State == "waiting", 15);
+            Program.Check("只发一次", File.ReadAllLines(sent).Length == 1, File.ReadAllText(sent));
+            File.WriteAllText(Path.Combine(root, "hotkey"), "");
+            Until("在游戏里按 Ctrl+F8，这边跟着变", () => Row("battle").On && Row("battle").State == "waiting", 5);
+            Program.Check("并且存下来", Settings.Load().Resident["battle"] is true);
+            Shot("常驻");
+            Find<CheckBox>(window).First(c => c.IsVisible && c.DataContext == Row("battle")).IsChecked = false;
+            Until("在这边关，只发改的那个", () => Row("battle").State == "off" && File.ReadAllLines(sent).Last() == "{\"battle\":false}", 5);
+            File.WriteAllText(Path.Combine(root, "blocked"), "贝壳背包满了，放不进新的。整理以后再打开");
+            Until("要人处理的写明原因，也显示在提示条上", () => Row("analyze").State == "blocked" && model.SayTitle == "循环解析停下了" && model.SayText.Contains("贝壳背包满了"), 5);
+            Shot("常驻-要处理");
+            File.Delete(Path.Combine(root, "blocked"));
+            Click("开始");
+            Until("日常在跑时写着先让开", () => Row("analyze").State == "paused" && model.IsRunning, 15);
+            Until("跑完接着等", () => !model.IsRunning && Row("analyze").State == "waiting", 40);
+            Program.Check("日常里没有循环解析", model.Tasks.All(t => t.Info.Id != Plan.Retired) && model.Steps.All(s => s.Name != "循环解析"));
+            window.Close();
+            stop();
+
+            fresh("oldplugin");
+            new Settings { GameDir = root }.Save();
+            Open();
+            Process.Start(new ProcessStartInfo(Path.Combine(root, "alice_main.exe")) { UseShellExecute = false, WorkingDirectory = root }).Dispose();
+            Until("旧插件没有这个接口，提示先更新", () => model.SayTitle == "先更新插件" && Row("mute").State == "blocked" && Row("mute").Detail.Contains("更新"), 15);
+            Until("旧插件给的循环解析也不进日常列表", () => model.Tasks.Any(t => t.Name == "新加的任务") && model.Tasks.All(t => t.Info.Id != Plan.Retired), 5);
+            window.Close();
+            stop();
+        }
+
+        /// <summary>编出来的发布列表，内容有长有短，照着平时的写法。</summary>
+        static object[] Sample(int versions)
+        {
+            var bodies = new[]
+            {
+                "## 更新内容\n\n- 单人联机改成选当天推荐等级最高的关，打完留在房间里接着打，够次数再回来核对。\n- “常驻”页可以随时开关**循环解析**、**战斗辅助**和**最小化静音**，和日常分开。\n- 修好了战斗辅助开着时画面变卡。\n\n### 升级说明\n\n1. 先关掉游戏和旧程序。\n2. 用新的 `AliceGearAssistant.exe` 换掉旧的，再点“开始”，插件会自动更新。\n   设置和运行记录会留下。\n\n## 校验值\n\n" + new string('a', 64),
+                "修正了一个小问题。",
+                "",
+                "## 更新内容\n\n- 启动时会检查新版本，见[说明](https://example.com)。\n  - 不想看到就勾“不再提示”，以后能在“选项”页找回来。\n- 曜日活动先满足关卡武器条件，再兼顾每日任务指定的武器，打完保留最后使用的队伍；队伍不齐、票不够、星没拿满都会写在这一轮的结果里，不会悄悄跳过。\n- 受取箱超过上限的留在箱子里。",
+            };
+            return Enumerable.Range(4, versions).Reverse().Select(i => UpdateTests.Item("v0.1.0-beta." + i, bodies[(i - 4) % bodies.Length], true, at: new DateTime(2026, 11, 20, 4, 0, 0, DateTimeKind.Utc).AddDays(i).ToString("o")))
+                .Concat(new[] { UpdateTests.Item("v0.1.0-beta.3", "旧的") }).ToArray();
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int how);
+
         static void Click(RadioButton tab)
         {
             tab.IsChecked = true;
             Wait(0.1);
         }
 
-        public static void Run(string shotDir, string artDir, Action<string> prepare, Action stop)
+        public static void Run(string shotDir, string artDir, Action<string> prepare, Action stop) => Start(shotDir, artDir, prepare, (root, fresh) => { Run(root, fresh); Pages(root, fresh, stop); });
+
+        static void Start(string shotDir, string artDir, Action<string> prepare, Action<string, Action<string>> tests)
         {
             shots = shotDir;
             art = artDir;
@@ -131,7 +298,11 @@ namespace AliceGearAssistant.Launcher.Tests
                 prepare(scenario);
                 if (art != null) File.Copy(Path.Combine(art, "alice_main_Data", "data.unity3d"), Path.Combine(root, "alice_main_Data", "data.unity3d"), true);
             }
+            tests(root, fresh);
+        }
 
+        static void Run(string root, Action<string> fresh)
+        {
             // 第一次打开：没装插件
             fresh("slow");
             new GameFolder(root).Remove();
@@ -150,15 +321,14 @@ namespace AliceGearAssistant.Launcher.Tests
             Shot("1-待机");
             Tab("optionTab");
             Program.Check("设置页的状态", model.PluginText.Contains("最新") && model.LoaderText == "已安装");
-            Program.Check("选项默认值", model.Options.Select(o => o.On).SequenceEqual(new[] { true, true, false, true, true, true, true, false }) && model.StoryStages == "10");
+            Program.Check("选项默认值", model.Options.Select(o => o.On).SequenceEqual(new[] { true, true, false, true, true, true, false }) && model.StoryStages == "10");
             model.Options[0].On = false;
             model.StoryStages = "abc";
             model.StoryStages = "3";
             var saved = Settings.Load();
             Program.Check("选项存下来了", saved.Option("auto_battle", "switchParty") is false && saved.Option("story", "stages") is 3.0);
-            Click("自动查找");
+            // 不点“自动查找”：它会找到电脑上真的游戏，正开着的话就连上去了
             Shot("2-选项");
-            model.SetDir(root);
             var before = model.Characters.First(c => c.On).Number;
             model.NextCharacter();
             Program.Check("换角色会记住", Settings.Load().Navigator == before % 11 + 1 && model.Characters.Count(c => c.On) == 1);
@@ -260,9 +430,9 @@ namespace AliceGearAssistant.Launcher.Tests
             Wait(0.2);
         }
 
-        static void Click(string text)
+        static void Click(string text, Window on = null)
         {
-            var button = Find<Button>(window).FirstOrDefault(b => b.IsVisible && b.IsEnabled && b.Content as string == text);
+            var button = Find<Button>(on ?? window).FirstOrDefault(b => b.IsVisible && b.IsEnabled && b.Content as string == text);
             Program.Check("有按钮：" + text, button != null);
             if (button != null) ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
             Wait(0.2);
@@ -278,14 +448,15 @@ namespace AliceGearAssistant.Launcher.Tests
             }
         }
 
-        static void Shot(string name, double dpi = 96)
+        static void Shot(string name, double dpi = 96, Window on = null)
         {
+            on = on ?? window;
             if (shots == null) return;
             Wait(0.4);
-            var body = (FrameworkElement)window.Content;
+            var body = (FrameworkElement)on.Content;
             var bitmap = new RenderTargetBitmap((int)(body.ActualWidth * dpi / 96), (int)(body.ActualHeight * dpi / 96), dpi, dpi, PixelFormats.Pbgra32);
             var back = new DrawingVisual();
-            using (var d = back.RenderOpen()) d.DrawRectangle(window.Background, null, new Rect(0, 0, body.ActualWidth, body.ActualHeight));
+            using (var d = back.RenderOpen()) d.DrawRectangle(on.Background, null, new Rect(0, 0, body.ActualWidth, body.ActualHeight));
             bitmap.Render(back);
             bitmap.Render(body);
             var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(bitmap) } };

@@ -287,6 +287,28 @@
     </Setter>
   </Style>
 
+  <!-- 打勾的小方框，用在深色底上 -->
+  <Style x:Key="Tick" TargetType="CheckBox">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="CheckBox">
+          <StackPanel Orientation="Horizontal" Background="Transparent">
+            <Border x:Name="box" Width="18" Height="18" CornerRadius="3" Background="#F4F6F8" BorderBrush="#8A8F96" BorderThickness="1" VerticalAlignment="Center">
+              <Path x:Name="tick" Data="M0,4.5L4,8.5L11,0" Stroke="White" StrokeThickness="2.4" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+            </Border>
+            <TextBlock Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" Foreground="#E4E6EA" VerticalAlignment="Center" Margin="8,0,0,0" />
+          </StackPanel>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsChecked" Value="True"><Setter TargetName="tick" Property="Visibility" Value="Visible" /><Setter TargetName="box" Property="Background" Value="#00AEEF" /><Setter TargetName="box" Property="BorderBrush" Value="#73CBFF" /></Trigger>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="box" Property="BorderBrush" Value="#68EEFF" /></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <!-- ───── 设置行：灰底细框，前面一小块蓝。Tag 是小图标 ───── -->
   <Style x:Key="Row" TargetType="HeaderedContentControl">
     <Setter Property="Focusable" Value="False" />

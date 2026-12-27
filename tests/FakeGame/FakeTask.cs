@@ -42,7 +42,7 @@ namespace AliceGearAssistant.FakeGame
             new FakeTask(70, "extra", "新加的任务", "启动器还不认识的任务。", Outcome.Done, "好了"),
             new FakeTask(90, "verify", "核对每日任务", "逐条列出没完成的和原因。", Outcome.Done, "每日任务 7 条，领了 3 条。要你自己做：多人任务 5 次，还差 5"),
             new FakeTask(200, "story", "推主线", "给新号解锁功能，很慢。", Outcome.Done, "推了 1 章", false),
-        };
+        }.Concat(scenario == "oldplugin" ? new[] { new FakeTask(65, "analyze_loop", "循环解析", "旧插件里还是任务。", Outcome.Done, "补了 3 个") } : new DailyTask[0]).ToList();
 
         public override IEnumerator Run(TaskContext ctx)
         {

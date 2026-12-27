@@ -18,7 +18,7 @@ namespace AliceGearAssistant.Launcher
             ["enter"] = ("homePage02UIAtlasIconHome", 999), ["inbox"] = ("homePage02UIAtlas02IconMailBox", 999), ["mission_claim"] = ("homePage02UIAtlasIconOffer", 999),
             ["beginner_claim"] = ("homePageUIAtlasIconBeginnerMission", 999), ["free_gacha"] = ("homePageUIAtlasIconGacha", 104), ["gear_shop_free"] = ("homePageUIAtlasIconAnotherGearShop", 999),
             ["analyze"] = ("homePageUIAtlasIconAnalyze", 104), ["auto_battle"] = ("homePageUIAtlasIconStandingQuest", 104), ["verify"] = ("homePageUIAtlasIconBonusLog", 999), ["story"] = ("homePageUIAtlasIconScenario", 999),
-            ["private_multi"] = ("homePageUIAtlasIconMulti", 104), ["analyze_loop"] = ("homePageUIAtlasIconAnalyze", 104),
+            ["private_multi"] = ("homePageUIAtlasIconMulti", 104), ["nav_resident"] = ("homePageUIAtlasIconAnalyze", 104),
             ["nav_daily"] = ("homePageUIAtlasIconStandingQuest", 104), ["nav_option"] = ("homePage02UIAtlas02IconOption", 999), ["nav_log"] = ("homePage02UIAtlas02IconNews", 999),
             ["logo"] = ("AegisHeaderLogoL", 999), ["map"] = ("commonPageUIAtlas02ComWinMap", 999), ["ring"] = ("GachaUIAtlasCommonLoginWindowBaseDeco", 999),
             ["check_on"] = ("questUIAtlasMissionCheckOnAlpha", 999), ["check_off"] = ("questUIAtlasMissionCheckNone", 999),
