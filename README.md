@@ -27,9 +27,9 @@
 
 程序没有签名。请确认来源并核对发布页的 SHA-256。
 
-- 插件只放在游戏目录的 `BepInEx/plugins/AliceGearAssistant/`，不改游戏原有的文件。已经装过 BepInEx 5（比如为汉化装的）、而且能用的，不会动它；缺文件或被关掉的会补齐并打开，卸载时改回原样。
+- 插件只放在游戏目录的 `BepInEx/plugins/AliceGearAssistant/`，不改游戏原有的文件。已经装过 BepInEx 5（比如为汉化装的）、而且能用的，不会动它；缺文件或被关掉的会先备份受影响的原件，再补齐并打开。卸载时按记录还原。
 - **先更新助手，再卸载任何一边。** 助手 beta.3 先卸可能丢失汉化清单中的原件记录。更新前关掉游戏和旧程序，保留同目录的 `local`（如有），只替换启动器。下一次开始前会自动更新插件，也能手动点“更新”。不要用旧安装器覆盖新版。遇到占用、清单损坏或两款工具共用引导时，见[更新与修复](docs/upgrade.md)。
-- 卸载：在“选项”页点“卸载”，再删掉 exe。助手会移除自己安装且不再共用的引导。汉化或其他插件仍在使用时保留。原有或无法追溯来源的配置、日志和缓存仍会保留。
+- 卸载：在“选项”页点“卸载”，再删掉 exe。助手会移除自己安装且不再共用的引导。汉化或其他插件仍在使用时保留。玩家配置、词库、运行历史、日志与缓存会保留。需要替换或移除改过的 DLL 和启动配置时，先在游戏目录下的 `AliceGearAssistant-保留` 另存一份，并在结果中列出路径。
 
 ## 使用
 
@@ -117,7 +117,7 @@ dotnet build src/Launcher -c Release
 打出发给别人的压缩包（得到 `dist/AliceGearAssistant-<版本>.zip`）：
 
 ```
-powershell -ExecutionPolicy Bypass -File release\build.ps1 0.1.0-beta.4
+powershell -ExecutionPolicy Bypass -File release\build.ps1 0.1.0-beta.8 -HistoryDir D:\私有归档\助手 -ZhHistoryDir D:\私有归档\汉化
 ```
 
 - 打包要有 Python 3.9+ 和已核验的私有历史包。每版会在临时目录执行[旧版升级验收](docs/upgrade.md)，通过后才生成正式 ZIP，不覆盖已有成品。

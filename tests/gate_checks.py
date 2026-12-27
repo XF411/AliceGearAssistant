@@ -27,11 +27,13 @@ class Gates(unittest.TestCase):
                 u.validate_history(hist, target, previous)
 
     def test_actual_releases(self):
-        versions = [f"A0.1.0-beta.{i}" for i in range(1, 8)]
+        versions = [f"A0.1.0-beta.{i}" for i in range(1, 9)]
         self.assertEqual(u.released_versions(versions[:-1]), [versions[2]])
         self.assertEqual(u.released_versions(versions), [versions[2],versions[-1]])
-        self.assertEqual(u.released_versions(versions, "0.1.0-beta.3"), [versions[2]])
-        for invalid in ("0.1.0-beta.4", "0.1.0-beta.6", "0.1.0-beta.8"):
+        self.assertEqual(u.released_versions(versions[:-1], "0.1.0-beta.3"), [versions[2]])
+        self.assertRaises(RuntimeError,u.released_versions,versions,"0.1.0-beta.3")
+        self.assertEqual(u.released_versions(versions, "0.1.0-beta.8"), [versions[2],versions[-1]])
+        for invalid in ("0.1.0-beta.4", "0.1.0-beta.7", "0.1.0-beta.9"):
             self.assertRaises(RuntimeError,u.released_versions,versions,invalid)
 
     def test_zh_routes(self):

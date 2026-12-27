@@ -86,31 +86,42 @@ namespace AliceGearAssistant.Launcher
         public string InstalledVersion => VersionOf(Installed);
 
         /// <summary>没有写入权限时怎么办：以管理员身份重开本程序去做，做成返回 null，没做成返回原因。由窗口设置，命令行和测试里是 null。</summary>
-        public static Func<string, string, string> Elevate { get; set; }
+        public static Func<string, string, Action<string>, string> Elevate { get; set; }
 
         static bool IsAdmin
         {
             get { using (var me = WindowsIdentity.GetCurrent()) return new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator); }
         }
 
+        public string InstallNotice { get; private set; } = "";
+
         /// <summary>安装、更新或修复插件和 BepInEx。以管理员身份装的，普通权限的游戏可能写不进去，要放开几处。</summary>
-        public void Install(bool share = false) => WithRights("install", () => new Installer(Root).Install(share || IsAdmin));
+        public void Install(bool share = false)
+        {
+            InstallNotice = "";
+            WithRights("install", () =>
+            {
+                var installer = new Installer(Root);
+                installer.Install(share || IsAdmin);
+                InstallNotice = installer.Notice;
+            }, message => InstallNotice = message);
+        }
 
         /// <summary>卸掉插件；BepInEx 是本程序装的、又没有别的插件在用时一起卸。返回说明。</summary>
         public string Remove()
         {
             var said = "插件已卸载";
-            WithRights("uninstall", () => said = new Installer(Root).Uninstall());
+            WithRights("uninstall", () => said = new Installer(Root).Uninstall(), message => said = message);
             return said;
         }
 
-        void WithRights(string action, Action act)
+        void WithRights(string action, Action act, Action<string> report)
         {
             try { act(); }
             catch (NeedAdmin)
             {
                 if (Elevate == null) throw new UserError("没有写入权限，写不进 " + Root + "。请用管理员身份运行，或者看看是不是被杀毒软件拦住了");
-                var why = Elevate(action, Root);
+                var why = Elevate(action, Root, report);
                 if (why != null) throw new UserError(why);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)

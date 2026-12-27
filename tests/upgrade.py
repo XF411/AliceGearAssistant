@@ -20,9 +20,13 @@ HISTORY = {
     "AliceGearAssistant-0.1.0-beta.4.zip": "659131764afb1f78cefb6f2c1c3cd43c054da644ad211956a850aa173a106a78",
     "AliceGearAssistant-0.1.0-beta.5.zip": "f352c92a57e88fbe71f44ae2fe34c613d6e2ea7a106c781b108df878e2531292",
     "AliceGearAssistant-0.1.0-beta.6.zip": "8ee53f1b37e39f54dacbb3a3fe0470f313fba561cb1e00e6fc21f561f0bdb4db",
+    "AliceGearAssistant-0.1.0-beta.7.zip": "e7bf4abc7ea8da69627471cadb88838d41f01a260262243d22759211d9dee006",
     "AliceGear-zhCN-0.1.0-beta.1.zip": "9c9397b387d98388d8fffb3e5e445ddb0ce570036acf84e06dd6e83526898c55",
     "AliceGear-zhCN-0.1.0-beta.2.zip": "266046a24a3ff26b4d5cf42de12c3a3f42e57fb6b0a285bdaf3e2f94ff8ada13",
 }
+# 仅用于验证早期开发构建的卸载例外，不属于发布序列。
+DEV = "AliceGearAssistant-0.1.0-dev.exe"
+DEV_SHA256 = "1c41fbdfc34cbe998eb1a8fa1a0b95fe9e242433e1f11036eecee1f6a054f2b2"
 OLD_LOADERS = {
     "BepInEx_x64_5.4.21.0.zip": "2af69fe0aaf821e95c4cd3e4d53860e667c54648f97dca6f971a5bcd3c22aa34",
     "BepInEx_x86_5.4.21.0.zip": "f89f3f6b97e8f486ec8eeea489415d058233240fd6de79b3cbdd90e601fa6bbf",
@@ -57,6 +61,10 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+def saved_file(path, sha):
+    return Path("AliceGearAssistant-保留") / (path.name + "." + sha.upper() + ".saved")
+
+
 def tree(folder):
     return {file.relative_to(folder): digest(file) for file in folder.rglob("*") if file.is_file()}
 
@@ -79,10 +87,11 @@ def validate_history(hist, version, previous=None):
 
 def released_versions(history, explicit=None):
     # 内部送审而未发布的真实 ZIP 仍做逐包升级，不挤掉玩家实际拿到的正式前版。
-    local = {"A0.1.0-beta.4", "A0.1.0-beta.5", "A0.1.0-beta.6"}
+    local = {f"A0.1.0-beta.{i}" for i in range(4, 8)}
     published = [k for k in history if k not in local]
-    latest = "A"+explicit if explicit else published[-1]
-    require(latest in published, "缺少指定的实际上一发行版，或误用了内部候选")
+    require(published and "A0.1.0-beta.3" in published, "缺少真实已发行历史")
+    latest = published[-1]
+    require(not explicit or "A"+explicit == latest, "必须使用历史归档中最新的已发行助手，不能指定更早版本或内部候选")
     return list(dict.fromkeys(["A0.1.0-beta.3", latest]))
 
 
@@ -127,6 +136,7 @@ class Matrix:
         self.apps = {}
         self.hashes = {}
         self.scenarios = 0
+        self.dev = args.history / DEV
         self.old_loaders = {}
         for filename, expected in OLD_LOADERS.items():
             path = args.history / filename
@@ -222,7 +232,7 @@ class Matrix:
         self.title = title
         self.write(f"{self.scenarios:02d}/initial", dict(title=title, settings=settings, **self.snapshot()))
 
-    def run(self, key, action="install", expect=0, game=None):
+    def run(self, key, action="install", expect=0, game=None, note=None):
         require(self.g.resolve().is_relative_to(self.work) and action in ("install", "check", "uninstall"), "非测试目录或无效动作")
         zh = key.startswith("Z")
         exe = self.apps[key]
@@ -249,11 +259,15 @@ class Matrix:
         if game is not None:
             require(action != "check" and game.rstrip(chr(92)+chr(34)).lower() == str(self.g).lower(), "路径变体越界")
             cmd[-1] = game
+        if note is not None:
+            require(key == "new", "仅检查新版内部结果回传")
+            cmd.extend(["--note",note])
         require(digest(Path(cmd[0])) == self.packages[key]["exe"], "执行前安装器哈希改变")
         before = self.snapshot()
         log = self.g / LOG
         prior_id = log.stat().st_ino if log.is_file() else None
         proc = subprocess.run(cmd, cwd=self.base, stdin=subprocess.DEVNULL, capture_output=True,
+                              env=dict(os.environ, TEMP=str(self.base), TMP=str(self.base)) if note is not None else None,
                               creationflags=subprocess.CREATE_NO_WINDOW, timeout=45)
         self.count += 1
         output = (proc.stdout + proc.stderr).decode("utf-8-sig", "replace").strip()
@@ -322,6 +336,8 @@ class Matrix:
             if action == "check":
                 require("Good" in output and "缺文件" not in output, output)
 
+        return output
+
     def used(self):
         put(self.g / A / "runtime/results/20261225-01.json", '{"summary":"历史"}')
         put(self.g / "BepInEx/LogOutput.log", "先前日志")
@@ -351,7 +367,6 @@ class Matrix:
                 if i == 0:
                     keep = self.used()
                 self.same(keep)
-            prior_record = read(self.g / RECORD)
             previous = self.base / "上版.dll"
             shutil.copyfile(self.g / DLL, previous)
             old = json.loads(self.run("new", "check", 4))
@@ -374,11 +389,10 @@ class Matrix:
             require(tree(self.g) == done, "同版重装改变内容")
             removed = self.run("new", "uninstall")
             require(not (self.g / MIRROR).exists(), "卸载残留恢复清单")
-            # 老清单无法证明这些文件原本归谁，升级后主动保留。
-            for f in (Path("BepInEx/config/BepInEx.cfg"), Path("BepInEx/LogOutput.log")):
-                if "preserve" not in prior_record or str(f) in prior_record["preserve"]:
-                    require(str(f) in removed, "未列出主动保留的原件")
-                    self.original[f] = keep[f]
+            for f in (Path("BepInEx/config/BepInEx.cfg"), LOG, A / "runtime/results/20261225-01.json", INI):
+                target = saved_file(f,keep[f]) if f == INI else f
+                require(str(A / "runtime" if f.is_relative_to(A) else target) in removed, "未列出主动保留的原件")
+                self.original[target] = keep[f]
             self.cleared()
         require(len(set(self.hashes.values())) == len(self.hashes), "历史包未使用不同的真实插件")
 
@@ -666,9 +680,17 @@ class Matrix:
             put(first, "别的原件")
             self.run("new", "uninstall", 4)
             put(first, (self.g / files[0]).read_bytes())
-            self.run("new", "uninstall", 4)
-            put(Path(str(self.g / files[1]) + ".zhcn-backup.aga-part"), (self.g / files[1]).read_bytes()[:5])
-            self.run("new", "uninstall")
+            # 配置分片不得凭同名认领，日志的旧分片若与新内容不符则原样留存，走独立复制。
+            stray=Path(str(first)+".aga-part")
+            put(stray,"不能认领的配置")
+            detail=self.run("new", "uninstall", 4)
+            require(stray.name in detail,"未提示要保留的临时文件")
+            stray.rename(self.base/"配置分片保留")
+            stale=Path(str(files[1])+".zhcn-backup.aga-part")
+            self.original[stale]=digest(self.g/stale)
+            put(Path(str(self.g / files[2]) + ".zhcn-backup.aga-part"), (self.g / files[2]).read_bytes()[:5])
+            note=self.run("new", "uninstall")
+            require(str(stale) in note,"未告知旧日志分片留存")
             verify(zh)
             self.run(zh, "uninstall")
             self.cleared()
@@ -700,27 +722,28 @@ class Matrix:
                 put(self.g / path, data)
                 self.run("new", "check", 4)
                 require(key in self.run("new", "install", 4), "未给出冲突原因")
-        for action in ("install", "uninstall"):
-            self.fresh(f"真实 A3 锁 DLL 卸载中途失败，候选 {action} 续接")
-            put(self.g / INI, cfg)
-            before = tree(self.g)
-            self.run(managed)
-            # 仅此处直接运行已知旧故障，专门核实它确实发生了部分写入。不能弱化 run 的拒写断言。
-            tool = self.local.parent / self.apps[managed].name
-            require(digest(tool) == self.packages[managed]["exe"], "故障来源错误")
-            initial = self.snapshot()
-            with (self.g / DLL).open("rb"):
-                result = subprocess.run([tool, "--uninstall", "--game", self.g], cwd=self.base,
-                    capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
-            self.write(f"{self.scenarios:02d}/legacy-partial", dict(exe=digest(tool), app=managed,
-                exit=result.returncode, before=initial, after=self.snapshot(), output=result.stderr.decode("utf8","replace")))
-            require(result.returncode == 4 and tree(self.local) == self.user and tree(self.g) ==
-                    before | {f: initial["files"][str(f)] for f in (DLL, RECORD)}, "A3 半卸载反例不成立")
-            self.run("new", action)
-            if action == "install":
-                self.run("new", "check")
-                self.run("new", "uninstall")
-            require(tree(self.g) == before, "旧版还原的原件受损")
+        for legacy in ("A0.1.0-beta.1","A0.1.0-beta.2","A0.1.0-beta.3"):
+            for action in ("install", "uninstall"):
+                self.fresh(f"真实 {legacy} 锁 DLL 卸载中途失败，候选 {action} 续接")
+                put(self.g / INI, cfg)
+                before = tree(self.g)
+                self.run(legacy)
+                # 仅此处直接运行已知旧故障，专门核实它确实发生了部分写入。不能弱化 run 的拒写断言。
+                tool = self.local.parent / self.apps[legacy].name
+                require(digest(tool) == self.packages[legacy]["exe"], "故障来源错误")
+                initial = self.snapshot()
+                with (self.g / DLL).open("rb"):
+                    result = subprocess.run([tool, "--uninstall", "--game", self.g], cwd=self.base,
+                        capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
+                self.write(f"{self.scenarios:02d}/legacy-partial", dict(exe=digest(tool), app=legacy,
+                    exit=result.returncode, before=initial, after=self.snapshot(), output=result.stderr.decode("utf8","replace")))
+                require(result.returncode == 4 and tree(self.local) == self.user and tree(self.g) ==
+                        before | {f: initial["files"][str(f)] for f in (DLL, RECORD)}, f"{legacy} 半卸载反例不成立")
+                self.run("new", action)
+                if action == "install":
+                    self.run("new", "check")
+                    self.run("new", "uninstall")
+                require(tree(self.g) == before, "旧版还原的原件受损")
         for reinstall in (False, True):
             for pair in (["new", "Z0.1.0-beta.2"], ["Z0.1.0-beta.2", "new"]):
                 self.fresh(f"旧汉化卸掉后再全新装 Z2，助手重装 {reinstall}，卸载 {pair}")
@@ -785,9 +808,11 @@ class Matrix:
         self.run("new")
         good = tree(self.g)
         put(self.g / INI, "??")
+        damaged = digest(self.g / INI)
         self.run("new", "check", 4)
         self.run("new")
-        require(good == tree(self.g), "没有修复助手创建的损坏配置")
+        self.original[saved_file(INI,damaged)] = damaged
+        require(good | self.original == tree(self.g), "修复时没有保留无法识别的现存配置")
         self.run("new", "uninstall")
         self.cleared()
         for has_proxy in (True, False):
@@ -825,7 +850,11 @@ class Matrix:
         bak = Path(str(self.g / INI) + ".zhcn-backup")
         require(digest(bak) == before[INI], "未覆盖汉化先备份")
         put(self.g / INI, cfg+"# 用户二次修改\n")
-        self.run("new")
+        custom = digest(self.g / INI)
+        saved = saved_file(INI,custom)
+        out = self.run("new")
+        require(str(saved) in out and digest(self.g / saved)==custom, "未保留再次调整的启动配置")
+        before[saved] = custom
         require(digest(bak) == before[INI], "覆盖了既有备份")
         self.run("new", "uninstall")
         self.run(self.zh, "check")
@@ -847,13 +876,10 @@ class Matrix:
                     require(set(map(str, files)) <= set(read(self.g / Z / "installed.json")["Preserve"]),
                             "新汉化漏记安装前的四份文件")
                 last = [self.run(key, "uninstall") for key in remove][-1]
-                if initial[0] != "new" or self.zh == "Znew":
-                    require(tree(self.g) == self.original | observed, "后装者应逐字节保留四份既有数据，不能多留其他文件")
-                    if remove[-1] in ("new", "Znew"):
-                        require(all(str(f) in last for f in files), "未说明实际保留的配置、日志和缓存")
-                    self.write(f"{self.scenarios:02d}/previous-data", {str(f):h for f,h in observed.items()})
-                else:
-                    require(tree(self.g) == self.original, "旧汉化不具备保护字段，助手自有运行文件未清理")
+                require(tree(self.g) == self.original | observed, "运行数据不属于安装程序，卸载不能误删")
+                if remove[-1] in ("new", "Znew"):
+                    require(all(str(f) in last for f in files), "未说明实际保留的配置、日志和缓存")
+                self.write(f"{self.scenarios:02d}/previous-data", {str(f):h for f,h in observed.items()})
 
     def concurrency(self):
         import ctypes
@@ -1000,7 +1026,8 @@ class Matrix:
             ("legacyZhLoader", [str(PROXY)]), ("legacyZhBackup", [str(INI)]),
             ("loader", []), ("backup", [str(INI)]), ("originalHashes", {str(INI): "F"*64}),
             ("previousDll", True), ("createdLog", False), ("existingPlugins", ["late.dll"]),
-            ("restoring", True), ("version", "0.1.0-beta.3"), ("preserve", None)):
+            ("restoring", True), ("version", "0.1.0-beta.3"), ("preserve", None),
+            ("installedHashes", {str(DLL): "0"*64}), ("installedHashes", None)):
             doc = read(self.g / RECORD)
             if key == "createdLog":
                 value = not doc.get(key, False)
@@ -1027,7 +1054,8 @@ class Matrix:
             put(self.g / cfg, "游戏运行后配置")
             latest = digest(self.g / cfg)
             message = self.run("new", "install", 4)
-            require(str(cfg) in message, "未指明差异文件")
+            require(str(cfg) in message and "两份都已保存" in message and "复制回当前文件" in message,
+                    "未指明差异文件和可执行的继续步骤")
             # 仅有外部校验依据时才可手动选回原件。保留新配置和旧备份各一份。
             saved = self.base / "目录外另存"
             saved.mkdir()
@@ -1083,6 +1111,778 @@ class Matrix:
                         "latest": {str(f):h for f,h in latest.items()},
                         "prior": {str(f):h for f,h in prior.items()},
                         "expected": {str(f):h for f,h in expected.items()}})
+
+    def recover_copy(self):
+        for damage in (None, b"", b"{", b"{}", b"\0"*8):
+            for action in ("install", "uninstall"):
+                self.fresh(f"恢复副本缺失或损坏 {damage}，由主记录恢复 {action}")
+                self.run("new")
+                baseline = tree(self.g)
+                if damage is None:
+                    (self.g/MIRROR).unlink()
+                else:
+                    put(self.g/MIRROR,damage)
+                self.run("new","check",4)
+                self.run("new",action)
+                if action == "install":
+                    require(tree(self.g)==baseline, "恢复副本未同步")
+                    self.run("new","uninstall")
+                self.cleared()
+        for path in (RECORD,MIRROR):
+            self.fresh(f"截断恰在 {path.name} 内层右括号，另一份完整")
+            self.run("new")
+            baseline = tree(self.g)
+            actual = (self.g/path).read_bytes()
+            damaged = actual[:actual.index(b"}")+1]
+            require(len(damaged)<len(actual) and damaged.endswith(b"}"), "未形成真实内层截断")
+            for entry in (damaged,b"{ }",b"\xff\xfe\x00\x00",b'{"version":broken}'):
+                put(self.g/path,entry)
+                self.run("new","check",4)
+                self.run("new")
+                require(tree(self.g)==baseline,"无法修复单份记录损坏")
+            self.run("new","uninstall")
+            self.cleared()
+        self.fresh("主副记录同时截断不能静默认领")
+        self.run("new")
+        for path in (RECORD,MIRROR):
+            put(self.g/path,b"{")
+        for action in ("check","install","uninstall"):
+            self.run("new",action,4)
+
+    def retained_locations(self):
+        # 确认实际被测 EXE 内嵌了新提示，不能只看当前工作区或已过期的测试程序集。
+        binary = self.apps["new"].read_bytes()
+        required = ("你的设置和运行记录会留下", "由助手安装的 BepInEx", "隔离区或保护历史记录",
+                    "确认安装包是从可靠的地方下载的", "如果修复后又被移除，请先停下来", "请不要删除原来的文件和备份")
+        forbidden = ("把游戏文件夹加进信任区", "会从游戏里删掉插件和它的运行记录", "关闭杀毒软件")
+        for text in required:
+            require(text.encode("utf-16le") in binary, "候选启动器提示缺失 " + text)
+        for text in forbidden:
+            require(text.encode("utf-16le") not in binary, "候选启动器仍然含有旧提示 " + text)
+        self.write("notice-checks", dict(exe=digest(self.apps["new"]), present=required, absent=forbidden))
+        for key in ("new", "A0.1.0-beta.3"):
+            self.fresh(key + " 启动器设置和运行历史、游戏内任务结果与缓存，卸载重装两轮")
+            self.run(key)
+            keep = {}
+            status = []
+            old_settings = read(self.local / "settings.json")
+            for i in (1, 2):
+                # 游戏写入的任务结果和日志同时覆盖历史文件、新增下一轮记录。
+                result = A / f"runtime/results/20261227-{i:02d}.json"
+                files = {result:json.dumps({"results":[{"id":"auto_battle", "status":"failed", "summary":"试验记录"+str(i)}]},ensure_ascii=False),
+                         LOG:f"[Info] 隔离日志 {i}\n", Path("BepInEx/config/BepInEx.cfg"):f"[Logging]\nUnityLogListening = false\n# {i}\n",
+                         Path("BepInEx/cache/chainloader_typeloader.dat"):bytes([0,1,i]),
+                         Path("BepInEx/cache/harmony_interop_cache.dat"):bytes([2,0,i]),
+                         Path("BepInEx/config/我的词库.tsv"):"用户保留内容\t"+str(i)}
+                for p, value in files.items():
+                    put(self.g / p, value)
+                    keep[p] = digest(self.g / p)
+                self.run("new")
+                self.run("new", "check")
+                self.same(keep)
+                before = self.snapshot()
+                reply = self.run("new", "uninstall")
+                after = self.snapshot()
+                require(tree(self.g) == self.original | keep, "运行历史、设置、日志或缓存丢失或有多余文件")
+                require(after["local"] == before["local"] and old_settings == read(self.local / "settings.json"),
+                        "启动器历史、设置或任务选项发生变化")
+                require(all(str(p) in reply for p in (A/"runtime", LOG, Path("BepInEx/config/BepInEx.cfg"))) and
+                        "已移除助手安装的引导" in reply, "卸载结果没有说明保留位置或误报全清 " + reply)
+                status.append(dict(round=i, before=before, after=after, output=reply,
+                                   expected={str(p):h for p,h in keep.items()}))
+                if i == 1:
+                    self.run("new")
+                    self.same(keep)
+            self.write(f"{self.scenarios:02d}/paths-proof", dict(userRoot="工具/local", gameRoot="alicegearaegisexe", rounds=status))
+
+    def user_changes(self):
+        cfg = Path("BepInEx/config/BepInEx.cfg")
+        old_cfg = b"[Logging.Console]\r\nEnabled = false\r\n# Original"
+        newer = b"[Logging.Console]\r\nEnabled = true\r\n# Custom"
+        for owner in ("Z0.1.0-beta.1", "Z0.1.0-beta.2"):
+            for first in (owner, "new"):
+                for repair in (False, True):
+                    self.fresh(f"{owner} 已登记原件后玩家调整 BepInEx.cfg，重装 {repair} 先卸 {first}")
+                    put(self.g / cfg, old_cfg)
+                    self.run(owner)
+                    self.run("new")
+                    self.run("new", "uninstall")
+                    self.run("new")
+                    backup = Path(str(cfg) + ".zhcn-backup")
+                    before = digest(self.g / backup)
+                    require(before == hashlib.sha256(old_cfg).hexdigest(), "交接前原件不同")
+                    for path in (RECORD, MIRROR):
+                        require(read(self.g / path)["originalHashes"][str(cfg)] == before.upper(), "没有登记配置原件")
+                    put(self.g / cfg, newer)
+                    now = digest(self.g / cfg)
+                    if repair:
+                        self.run("new")
+                        self.run("new", "check")
+                        require(digest(self.g / cfg) == now and digest(self.g / backup) == before, "重装覆盖了自定义设置")
+                    second = owner if first == "new" else "new"
+                    out = self.run(first, "uninstall") + self.run(second, "uninstall")
+                    if first == "new":
+                        copy = Path(str(cfg) + ".aga-saved-" + now.upper())
+                        expected = {cfg:before, copy:now}
+                    else:
+                        copy = backup
+                        expected = {cfg:now, backup:before}
+                    require(str(copy) in out and str(cfg) in out, "没有说明新旧设置的位置")
+                    require(tree(self.g) == self.original | expected, "卸载丢失用户修改的设置")
+                    self.write(f"{self.scenarios:02d}/settings-proof", {str(p):v for p,v in expected.items()})
+
+        self.fresh("提取手工助手 DLL 样本")
+        self.run("A0.1.0-beta.3")
+        prior = (self.g / DLL).read_bytes()
+        self.run("A0.1.0-beta.3", "uninstall")
+        self.cleared()
+        for action in ("install", "uninstall"):
+            for previous in (False, True):
+                self.fresh(f"手动调整 DLL、引导与启动配置，已有原件 {previous} 操作 {action}")
+                if previous:
+                    put(self.g / DLL, prior)
+                    put(self.g / INI, "[General]\nenabled=false\ntarget_assembly=BepInEx\\core\\BepInEx.Preloader.dll\n")
+                before = tree(self.g)
+                self.run("new")
+                doc = read(self.g / RECORD)
+                for path in [DLL, INI, CORE, PROXY]:
+                    require(doc["installedHashes"][str(path)] == digest(self.g/path).upper(), "缺少安装内容摘要")
+                history = A / "runtime/results/20261226-11.json"
+                custom = Path("BepInEx/config/用语.tsv")
+                for path in (cfg, LOG, history, custom):
+                    put(self.g / path, "自定义 "+str(path))
+                    before[path] = digest(self.g / path)
+                for path in [DLL, CORE, PROXY, INI]:
+                    put(self.g/path, (self.g/path).read_bytes()+b"\r\n# Personal settings")
+                expected = {}
+                for path in [DLL, CORE, PROXY, INI]:
+                    h = digest(self.g / path)
+                    expected[saved_file(path,h)] = h
+                target = next(iter(expected))
+                put(self.g / target, "其他文件")
+                self.run("new", action, 4)
+                (self.g / target).unlink()
+                if action == "install":
+                    out = self.run("new")
+                    self.run("new", "check")
+                    done = tree(self.g)
+                    self.run("new")
+                    require(done == tree(self.g), "重装修复产生重复副本")
+                else:
+                    out = ""
+                out += "\n" + self.run("new", "uninstall")
+                require("已另外保存一份" in out and all(out.splitlines().count(str(p)) == 1 for p in expected),
+                        "没有逐行列出准确的另存路径 " + out)
+                require(tree(self.g) == before | expected, "遗漏修改内容或留有失效插件")
+                self.write(f"{self.scenarios:02d}/modified-proof", {str(p):v for p,v in expected.items()})
+
+        if self.zh == "Znew":
+            for field in ("existingPlugins", "legacyZhLoader", "restoring", "installedHashes", "preserve"):
+                self.fresh("跨方身份不一致，汉化和助手同时拒写 " + field)
+                self.run("Znew")
+                self.run("new")
+                saved = (self.g/RECORD).read_bytes()
+                doc = read(self.g/RECORD)
+                if field == "existingPlugins":
+                    doc[field] = ["Other.dll|unrelated"]
+                elif field == "legacyZhLoader":
+                    doc[field] = []
+                elif field == "restoring":
+                    doc[field] = True
+                else:
+                    del doc[field]
+                put(self.g/RECORD, json.dumps(doc))
+                self.run("new", "check", 4)
+                self.run("Znew", "uninstall", 1)
+                put(self.g/RECORD, saved)
+                self.run("Znew", "uninstall")
+                self.run("new", "uninstall")
+                self.cleared()
+
+    def retention_edges(self):
+        self.fresh("用户在插件目录留下词库、配置与历史，不能当成在用的插件")
+        self.run("new")
+        for path in [Z / "自定义词表.tsv", Z / "配置.json", Z / "zh.pack", A / "runtime/玩家记录.txt",
+                     Path("BepInEx/plugins/Past/Helper.dll.saved")]:
+            put(self.g/path, "用户的内容")
+            self.original[path] = digest(self.g/path)
+        self.run("new", "uninstall")
+        self.cleared()
+
+        for ext in (A / "工具/Other.dll", Z / "Other.dll", Path("BepInEx/patchers/Other.DLL")):
+            self.fresh("后装在子目录的其他插件保留引导 " + str(ext))
+            self.run("new")
+            put(self.g/ext, "后装插件")
+            expected = tree(self.g)
+            self.run("new","uninstall")
+            require(tree(self.g) == {k:v for k,v in expected.items() if k not in (DLL,RECORD,MIRROR)},
+                    "后装插件或引导被删除，或残留助手")
+
+        self.fresh("重装修复、卸载的保留路径和失败原因可由子进程回传")
+        self.run("new")
+        token = "b77125e4248a43c1a0e1fd74bbc0d8a7"
+        answer = self.base / ("AliceGearAssistant-" + token + ".tmp")
+        bad = self.g / "BepInEx/core/BepInEx.Core.dll"
+        put(bad,"冲突")
+        refused = self.run("new", "install", 4, note=token)
+        require("BepInEx 6" in refused and answer.read_text(encoding="utf-8")==refused, "失败原因未回传")
+        put(answer,"不属于本次操作的旧回执")
+        stale = digest(answer)
+        self.run("new", "install", 4, note=token)
+        require(digest(answer)==stale, "误覆盖旧回执")
+        answer.unlink()
+        self.run("new", "install", 4, note=str(self.g/"存档 玩家/save.dat"))
+        bad.unlink()
+        notes = [refused]
+        for action in ("install","uninstall"):
+            put(self.g/DLL,(self.g/DLL).read_bytes()+action.encode("ascii"))
+            sha = digest(self.g/DLL)
+            saved = saved_file(DLL,sha)
+            out = self.run("new", action, note=token)
+            reply = answer.read_text(encoding="utf-8")
+            require(str(saved) in out and str(saved) in reply, "子进程丢失保留路径")
+            notes.append(reply)
+            answer.unlink()
+            require(digest(self.g/saved)==sha,"没有实际保存")
+            self.original[saved]=sha
+        self.cleared()
+        self.write(f"{self.scenarios:02d}/notice", notes)
+
+        self.fresh("另存遇阻、删除已更改插件前先确认副本完整")
+        self.run("new")
+        put(self.g/DLL,b"")
+        sha = digest(self.g/DLL)
+        saved = saved_file(DLL,sha)
+        dest = self.g/saved.parent
+        put(dest, "占位")
+        for action in ("install","uninstall"):
+            self.run("new", action, 4)
+        dest.unlink()
+        put(self.g/saved, b"")
+        said = self.run("new","uninstall")
+        require(str(saved) in said, "未指明已有的保留副本")
+        self.original[saved]=sha
+        self.cleared()
+
+    def joint_changes(self):
+        if self.zh != "Znew":
+            return
+        z_dll = Z / "AliceGearZhCN.dll"
+        z_record = Z / "installed.json"
+        z_mirror = Z / "installed.json.recovery"
+        cfg = Path("BepInEx/config/alicegear.zhcn.cfg")
+        pack = Z / "zh.pack"
+        words = Path("BepInEx/config/玩家自定义词表.tsv")
+        history = A / "runtime/results/20261225-41.json"
+        late = Path("BepInEx/plugins/Extra/Other.dll")
+        runtime = [Path("BepInEx/config/BepInEx.cfg"), LOG,
+                   Path("BepInEx/cache/chainloader_typeloader.dat"), Path("BepInEx/cache/harmony_interop_cache.dat")]
+        self.fresh("从真实历史汉化取不同词包，作为玩家后来替换的文件")
+        self.run("Z0.1.0-beta.1")
+        legacy_pack = (self.g/pack).read_bytes()
+        self.run("Z0.1.0-beta.1","uninstall")
+        self.cleared()
+
+        def book(key):
+            rec, mirror, field = ((RECORD,MIRROR,"installedHashes") if key=="new"
+                                  else (z_record,z_mirror,"InstalledHashes"))
+            require(digest(self.g/rec)==digest(self.g/mirror),key+" 主副本不同步")
+            hashes=read(self.g/rec)[field]
+            return {str(Path(k)).lower():v.upper() for k,v in hashes.items()}
+
+        for initial in (["new","Znew"],["Znew","new"]):
+            for order in (initial, initial[::-1]):
+                self.fresh(f"双方移交安装摘要，后调配置、换词包、生成日志与历史 初装 {initial} 卸载 {order}")
+                put(self.g/cfg, "[诊断]\n检查画面上的假名 = false\n# old")
+                initial_cfg = digest(self.g/cfg)
+                for key in initial:
+                    self.run(key)
+                source = book(initial[0])
+                for f in (PROXY,INI,CORE):
+                    require(source.get(str(f).lower())==digest(self.g/f).upper(), "引导安装摘要不匹配 "+str(f))
+                for key,dll in (("new",DLL),("Znew",z_dll)):
+                    require(book(key).get(str(dll).lower())==digest(self.g/dll).upper(),key+" 插件未登记摘要")
+                require((self.g/pack).read_bytes()!=legacy_pack, "必须取不同内容的真实手装词包")
+                put(self.g/pack,legacy_pack)
+                put(self.g/cfg,"[诊断]\n检查画面上的假名 = true\n# updated")
+                put(self.g/words,"# custom")
+                put(self.g/history,'{"summary":"玩家历史"}')
+                for f in runtime:
+                    put(self.g/f,"游戏刚生成的内容 "+str(f))
+                originals={p:digest(self.g/p) for p in (cfg,words,history,pack,*runtime)}
+                self.run("new")
+                self.same(originals)
+                result = self.run("Znew")
+                after=tree(self.g)
+                require(all(h in after.values() for h in originals.values()),"重装丢失玩家最新词包、配置或运行记录")
+                result += self.run(order[0],"uninstall")
+                self.run(order[1],"check")
+                transferred = book(order[1])
+                require(all(transferred.get(str(f).lower())==source[str(f).lower()] for f in (PROXY,INI,CORE)),
+                        "移交后安装摘要丢失")
+                result += self.run(order[1],"uninstall")
+                final=tree(self.g)
+                require(initial_cfg in final.values() and all(h in final.values() for h in originals.values()),
+                        "双卸后原件或玩家最新文件丢失")
+                require(all(f not in final for f in (DLL,z_dll,RECORD,MIRROR,z_record,z_mirror,CORE,PROXY)),
+                        "残留失效程序或把用户历史误认成其他插件")
+                require(not any(str(f).endswith((".aga-next",".aga-transaction",".zhcn-new",".zhcn-old",".part"))
+                                for f in final),"联合卸载后仍有未完成的操作")
+                self.write(f"{self.scenarios:02d}/after-use",dict(
+                    introduced={str(p):h for p,h in originals.items()},previous_cfg=initial_cfg,
+                    retained={str(f):h for f,h in final.items() if f not in self.original},messages=result))
+
+                for path in (late, A / "Extra.dll", Z / "Tool.DLL"):
+                    self.fresh(f"两款新版另装插件，保留引导 {path} 初装 {initial} 卸载 {order}")
+                    for key in initial:
+                        self.run(key)
+                    put(self.g/path,"玩家另装的插件")
+                    keep={p:digest(self.g/p) for p in (path,CORE,PROXY,INI)}
+                    self.run(order[0],"uninstall")
+                    self.run(order[1],"check")
+                    self.run(order[1],"uninstall")
+                    self.same(keep)
+                    require(not (self.g/DLL).exists() and not (self.g/z_dll).exists(), "多余插件仍被加载")
+
+        for bad in (z_record,z_mirror):
+            self.fresh(f"汉化 {bad.name} 安装内容摘要与另一份矛盾，助手不得单向移交")
+            self.run("new")
+            self.run("Znew")
+            old=(self.g/bad).read_bytes()
+            doc=read(self.g/bad)
+            require("InstalledHashes" in doc, "缺少可核实的安装内容")
+            doc["InstalledHashes"]={}
+            put(self.g/bad,json.dumps(doc))
+            for action in ("check","install","uninstall"):
+                self.run("new",action,4)
+            put(self.g/bad,old)
+            self.run("new","uninstall")
+            self.run("Znew","uninstall")
+            self.cleared()
+
+    def joint_backups(self):
+        if self.zh != "Znew":
+            return
+        files = [Path("BepInEx") / f for f in ("config/BepInEx.cfg","LogOutput.log",
+                  "cache/chainloader_typeloader.dat","cache/harmony_interop_cache.dat")]
+        orders = (["new","Znew"],["Znew","new"])
+        for old in ("Z0.1.0-beta.1","Z0.1.0-beta.2"):
+            for update in orders:
+                for remove in orders:
+                    self.fresh(f"{old} 已移交的四件原件，双方接管后调整 更新 {update} 卸载 {remove}")
+                    for f in files:
+                        put(self.g/f,"旧原件 "+str(f))
+                    before=tree(self.g)
+                    self.run(old)
+                    self.run("new")
+                    self.run("new","uninstall")
+                    for k in update:
+                        self.run(k)
+                    for f in files:
+                        put(self.g/f,"运行后玩家调整 "+str(f))
+                    latest={f:digest(self.g/f) for f in files}
+                    prior={Path(str(f)+".zhcn-backup"):before[f] for f in files}
+                    for k in update:
+                        self.run(k)
+                        self.same(latest|prior)
+                    output=self.run(remove[0],"uninstall")
+                    self.run(remove[1],"check")
+                    output+=self.run(remove[1],"uninstall")
+                    require(tree(self.g)==self.original|latest|prior, "遗漏新旧文件、重复保留或多余引导")
+                    require(all(str(p) in output for p in [*latest,*prior]), "未列全现有文件和备份路径")
+                    self.write(f"{self.scenarios:02d}/both",{
+                        "current":{str(f):v for f,v in latest.items()},
+                        "previous":{str(f):v for f,v in prior.items()},"notice":output})
+
+    def release_edges(self):
+        if self.current.startswith("0.1.0-beta."):
+            self.fresh("历史开发版看似正式版，验证原始构建只允许卸载")
+            key="A0.1.0"
+            require(key not in self.apps and self.dev.is_file() and digest(self.dev)==DEV_SHA256,"开发版对照程序缺失或被替换")
+            self.apps[key]=unpack(self.dev,self.work/"真实历史开发版",False)
+            self.packages[key]=dict(source=DEV,sha256=DEV_SHA256,exe=DEV_SHA256)
+            self.write("packages",self.packages)
+            self.run(key)
+            require(digest(self.g / DLL)=="040254180e4b8a9042267d6e20f7c7f087189259baaf386f59730a992aa1916f",
+                    "开发版插件身份不符")
+            self.run("new","check",4)
+            self.run("new","install",4)
+            # 即便程序集仍显示同一版本，只要不再是已核实的开发版，就不能沿用卸载例外。
+            original=(self.g/DLL).read_bytes()
+            put(self.g/DLL,original+b"changed")
+            self.run("new","uninstall",4)
+            put(self.g/DLL,original)
+            self.run("new","uninstall")
+            self.cleared()
+            self.run("new")
+            self.run("new","uninstall")
+            self.cleared()
+
+        self.fresh("既有第三方完整引导，汉化仅 Backup 拥有配置，助手不能重复备份")
+        official=Path(__file__).resolve().parents[1]/"lib/BepInEx_win_x64_5.4.23.6.zip"
+        with zipfile.ZipFile(official) as z:
+            for filename in z.namelist():
+                if filename.endswith("/"):
+                    continue
+                content=z.read(filename)
+                if Path(filename)==INI:
+                    content=content.replace(b"enabled = true",b"enabled = false",1)
+                put(self.g/filename,content)
+        put(self.g/LOG,"已有引导的运行日志")
+        baseline=tree(self.g)
+        self.run("Z0.1.0-beta.2")
+        zh=read(self.g/Z/"installed.json")
+        require(str(INI) in zh["Backup"] and str(INI) not in zh["Loader"],"未构造汉化仅 Backup 归属")
+        backup=Path(str(INI)+".zhcn-backup")
+        put(self.g/INI,(self.g/backup).read_bytes()+b"\r\n# edited\r\n")
+        current=digest(self.g/INI)
+        self.run("new")
+        require(digest(self.g/backup)==baseline[INI] and str(INI) not in read(self.g/RECORD)["backup"],
+                "助手重复认领汉化已备份的启动配置")
+        self.run("new","uninstall")
+        self.run("Z0.1.0-beta.2","uninstall")
+        require(tree(self.g)==baseline|{saved_file(INI,current):current},"配置、改动或原有引导被误删")
+
+    def interrupted(self):
+        # 只操作本次新建的隔离目录，只终止自己创建的离线 CLI 子进程。
+        # 单独记录中止/占用，不将它们当成正常命令或“拒写且不变”的样本。
+        def capture(app, action, event):
+            require(self.g.resolve().is_relative_to(self.work) and self.local.parent.resolve().is_relative_to(self.work),
+                    "禁止在隔离目录以外注入中断")
+            exe=self.local.parent/"离线安装器.exe"
+            shutil.copyfile(self.apps[app],exe)
+            require(digest(exe)==self.packages[app]["exe"],"中断程序身份错误")
+            initial=self.snapshot()
+            proc=subprocess.Popen([exe,"--"+action,"--game",self.g],cwd=self.base,creationflags=subprocess.CREATE_NO_WINDOW,
+                                  stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                                  env=dict(os.environ,TMP=str(self.base),TEMP=str(self.base)))
+            journal=self.g/JOURNAL
+            seen=False
+            stage=None
+            last=None
+            try:
+                deadline=time.monotonic()+30
+                while proc.poll() is None and time.monotonic()<deadline:
+                    if event in ("开始暂存","最后一件","临时占用"):
+                        if last is None:
+                            if not journal.is_file():
+                                continue
+                            try:
+                                desc=journal.read_text(encoding="utf8").splitlines()
+                            except OSError:
+                                continue
+                            if not desc or not desc[0].startswith("AGA2|"):
+                                continue
+                            token=desc[0].split("|")[1]
+                            require(re.fullmatch("[a-f0-9]{32}",token),"分片标识错误")
+                            index=(len(desc)-2 if event=="最后一件" else 0)
+                            last=journal.parent/f".aga-{token}.{index}.part"
+                        stage=last
+                    elif event=="日志已移交":
+                        stage=self.g/Path(str(LOG)+".zhcn-backup")
+                    elif event=="换入中":
+                        stage=self.g/RECORD
+                    elif event=="写后移除":
+                        if journal.exists():
+                            continue
+                        stage=self.g/DLL
+                    else:
+                        stage=journal
+                    if not stage.exists():
+                        continue
+                    if event=="临时占用":
+                        try:
+                            with stage.open("rb"):
+                                seen=True
+                                time.sleep(1)
+                            break
+                        except OSError:
+                            continue
+                    if event=="写后移除":
+                        try:
+                            stage.unlink()
+                            seen=True
+                            break
+                        except OSError:
+                            continue
+                    proc.terminate()
+                    seen=True
+                    break
+                stdout,stderr=proc.communicate(timeout=30)
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(10)
+            msg=stderr.decode("utf8","replace").strip()
+            after=self.snapshot()
+            self.write(f"{self.scenarios:02d}/interruption",dict(kind=event,app=app,exe=digest(exe),action=action,hit=seen,
+                path=str(stage.relative_to(self.g)) if stage else None,exit=proc.returncode,stdout=stdout.decode("utf8","replace"),
+                stderr=msg,initial=initial,after=after,journal=journal.read_text(encoding="utf8") if journal.exists() else None))
+            require(tree(self.local)==self.user,"便携目录被改变")
+            if not seen and proc.returncode==0 and event in ("开始暂存","最后一件","临时占用"):
+                print("未命中分片窗口，按完成安装复查并另建隔离目录重试",flush=True)
+                return False
+            require(seen,"未命中预定阶段")
+            if event=="写后移除":
+                require(proc.returncode==4 and "隔离区或保护历史记录" in msg and "停下来" in msg,
+                        "写后文件已消失，仍报安装成功或缺少处置提示")
+            elif event=="临时占用":
+                require(proc.returncode in (0,4) and (not proc.returncode or "重试" in msg or "再试" in msg),"短暂占用处理不当")
+            else:
+                require(proc.returncode!=0,"未能在实际写入期间中断")
+                if event!="日志已移交":
+                    require(journal.exists(),"未留下可恢复的安装记录")
+            return True
+
+        for pre in (None,"A0.1.0-beta.3","Z0.1.0-beta.1"):
+            for event in ("开始暂存","最后一件","临时占用"):
+                for trial in range(1,6):
+                    self.fresh(f"真实进程 {pre or '首次安装'} {event} 尝试 {trial}")
+                    if pre:
+                        self.run(pre)
+                    observed=capture("new","install",event)
+                    self.run("new")
+                    self.run("new","check")
+                    self.run("new","uninstall")
+                    if pre and pre.startswith("Z"):
+                        self.run(pre,"uninstall")
+                    self.cleared()
+                    if observed:
+                        break
+                require(observed, "未命中实际分片阶段，不能计为通过")
+
+        self.fresh("提交后插件文件消失，报告失败并重试")
+        capture("new","install","写后移除")
+        self.run("new")
+        self.run("new","check")
+        self.run("new","uninstall")
+        self.cleared()
+
+        for event in ("日志已移交","换入中","旧包未完"):
+            self.fresh("真实进程 "+event+"，原件及改动都要保留")
+            if event=="日志已移交":
+                files=[LOG,Path("BepInEx/cache/chainloader_typeloader.dat"),Path("BepInEx/cache/harmony_interop_cache.dat")]
+                self.run("Z0.1.0-beta.1")
+                put(self.g/LOG,"先前日志")
+                for i,f in enumerate(files[1:]):
+                    put(self.g/f,bytes([i])*3000000)
+                prev=digest(self.g/LOG)
+                self.run("new")
+                capture("new","uninstall",event)
+                require((self.g/Z/"installed.json.aga-next").is_file(),"没有命中移交")
+                for f in files:
+                    put(self.g/f,"游戏后新内容 "+str(f))
+                latest={f:digest(self.g/f) for f in files}
+                out=self.run("new","uninstall")
+                self.same(latest)
+                self.run("Z0.1.0-beta.1","uninstall")
+                final=tree(self.g)
+                require(prev in final.values() and all(h in final.values() for h in latest.values()) and
+                        ".aga-saved-" in out and not (self.g/DLL).exists(),"移交续做丢失日志、缓存或未卸完")
+                continue
+            if event=="换入中":
+                put(self.g / DLL,b"manual plugin "*700000)
+                manual=tree(self.g)
+            capture("new" if event=="换入中" else "A0.1.0-beta.7","install",event)
+            trouble=self.g/CORE.with_name("BepInEx.Core.dll")
+            put(trouble,"另装的引导")
+            self.run("new","install",4)
+            trouble.unlink()
+            self.run("new")
+            self.run("new","check")
+            self.run("new","uninstall")
+            if event=="换入中":
+                require(tree(self.g)==manual,"中断后误删手工安装的旧件")
+            else:
+                self.cleared()
+
+    def recovery_routes(self):
+        import stat
+        volatile = [LOG,Path("BepInEx/cache/chainloader_typeloader.dat"),Path("BepInEx/cache/harmony_interop_cache.dat")]
+        cfg = Path("BepInEx/config/BepInEx.cfg")
+        zrec = Z/"installed.json"
+        zdll = Z/"AliceGearZhCN.dll"
+        old = "Z0.1.0-beta.1"
+        def play(n):
+            if not (self.g/cfg).exists():
+                put(self.g/cfg,"[Logging]\nUnityLogListening = true\n")
+            for f in volatile:
+                put(self.g/f, f"运行记录 {n} {f}")
+            return {f:digest(self.g/f) for f in [cfg,*volatile]}
+
+        for z in (old,"Z0.1.0-beta.2"):
+            self.fresh(z+" 补装代理后卸载，助手不接管重复的配置备份")
+            self.run("new")
+            play(1)
+            self.run(z)
+            (self.g/PROXY).unlink()
+            self.run(z)
+            keep=play(2)
+            self.run(z,"uninstall")
+            self.run("new","check")
+            self.run("new")
+            self.run("new","check")
+            out=self.run("new","uninstall")
+            bak=Path(str(INI)+".zhcn-backup")
+            if (self.g/bak).exists():
+                require(str(bak) in out, "未提示额外配置")
+                keep[bak]=digest(self.g/bak)
+            require(tree(self.g)==self.original|keep, "汉化修复后助手有残留")
+
+        for z in (old,"Z0.1.0-beta.2"):
+            self.fresh(z+" 只读清单下移交，保留只读属性")
+            self.run(z)
+            self.run("new")
+            target=self.g/zrec
+            target.chmod(stat.S_IREAD)
+            self.run("new","uninstall")
+            require(not target.stat().st_mode & stat.S_IWRITE,"丢失只读属性")
+            target.chmod(stat.S_IWRITE)
+            self.run(z,"uninstall")
+            self.cleared()
+
+        self.fresh("只读的空运行目录不能导致虚报卸载失败")
+        self.run("new")
+        leaf=self.g/A/"runtime/results"
+        leaf.mkdir(parents=True,exist_ok=True)
+        leaf.chmod(stat.S_IREAD)
+        try:
+            self.run("new","uninstall")
+            self.cleared()
+        finally:
+            if leaf.exists():
+                leaf.chmod(stat.S_IWRITE)
+
+        self.fresh("汉化缺少 DLL，按提示修复后重试")
+        self.run(old)
+        self.run("new")
+        (self.g/zdll).unlink()
+        for action in ("check","install","uninstall"):
+            message=self.run("new",action,4)
+            if action=="check":
+                message=json.loads(message)["loaderProblem"]
+            require(all(x in message for x in ("重新安装","更新汉化","安装汉化",zdll.name)), "提示没有指出缺失文件")
+        self.run(old)
+        self.run("new","check")
+        self.run("new","uninstall")
+        self.run(old,"uninstall")
+        self.cleared()
+
+        self.fresh("旧工具无主临时文件，提示逐项移出，不删唯一原件")
+        temp=[Path(str(f)+ext) for f,ext in [(INI,".zhcn-old"),(DLL,".zhcn-new")]]
+        for f in temp:
+            put(self.g/f,"不能遗失 "+str(f))
+        keep=tree(self.g)
+        msg=self.run("new","install",4)
+        for f in temp:
+            require(str(f) in msg and "游戏目录以外" in msg,"遗漏临时文件")
+            other=self.base/"临时文件原件"/f
+            other.parent.mkdir(exist_ok=True,parents=True)
+            (self.g/f).rename(other)
+            require(digest(other)==keep[f],"原件丢失")
+        self.run("new")
+        self.run("new","uninstall")
+        self.cleared()
+
+        for z in (old,"Z0.1.0-beta.2"):
+            for gone in (volatile[:1],volatile[1:]):
+                for order in ([z,"new"],["new",z]):
+                    self.fresh(f"{z} 丢失历史备份 {gone}，先更新再卸载 {order}")
+                    self.run(z)
+                    original=play(1)
+                    self.run("new")
+                    self.run("new","uninstall")
+                    self.run("new")
+                    for f in gone:
+                        Path(str(self.g/f)+".zhcn-backup").unlink()
+                    latest=play(2)
+                    receipt=self.run("new")
+                    require("现在的文件已经保留" in receipt and all(str(f)+".zhcn-backup" in receipt for f in gone),
+                            "未提示历史备份缺失")
+                    self.run("new","check")
+                    for tool in order:
+                        self.run(tool,"uninstall")
+                    hashes=tree(self.g).values()
+                    require(all(h in hashes for h in latest.values()) and all(h in hashes for f,h in original.items() if f not in gone),
+                            "日志或缓存缺失后误删其他文件")
+                    require(not (self.g/DLL).exists() and not (self.g/zdll).exists(),"卸载有活动插件残留")
+
+        self.fresh("上轮留下日志副本，旧汉化重装后先卸助手")
+        self.run(old)
+        latest=play(1)
+        orphan=Path(str(LOG)+".zhcn-backup")
+        put(self.g/orphan,"上轮留下的历史备份")
+        previous=digest(self.g/orphan)
+        self.run("new")
+        latest=play(2)
+        out=self.run("new","uninstall")
+        self.same({orphan:previous,**latest})
+        require(str(LOG)+".aga-saved-" in out,"未列出额外保留路径")
+        self.run(old,"uninstall")
+        require(digest(self.g/orphan)==previous and all(h in tree(self.g).values() for h in latest.values()),"上次备份或新日志丢失")
+
+    def staged_writes(self):
+        self.fresh("真实旧版插件在已换入主记录后中断，用新版接续再升级")
+        self.run("A0.1.0-beta.7")
+        old = tree(self.g)
+        plan = []
+        for f in (RECORD, MIRROR, DLL):
+            path = self.g/f
+            plan.append(f"{f}|{old[f].upper()}|{old[f].upper()}")
+            if f != RECORD:
+                shutil.copyfile(path,str(path)+".zhcn-new")
+            else:
+                shutil.copyfile(path,str(path)+".zhcn-old")
+        put(self.g/JOURNAL,"\r\n".join(plan)+"\r\n")
+        self.run("new","check",4)
+        self.run("new")
+        self.run("new","check")
+        self.run("new","uninstall")
+        self.cleared()
+
+        # 按新版计划格式还原精确落盘位置。另可用真实进程中断核对这些断点，发布门禁不依赖结束进程的时序。
+        for step in ("before", "partial", "swapping", "done"):
+            for action in ("install", "uninstall"):
+                self.fresh(f"新版事务 {step} 后重试 {action}，完整性与占用检查在写入前完成")
+                self.run("new")
+                good = tree(self.g)
+                files = (RECORD, MIRROR, DLL)
+                body = "\n".join(f"{f}|{good[f].upper()}|{good[f].upper()}" for f in files)
+                token = "39c20fa2883b4ca991192e8dc48e535d"
+                stamp = hashlib.sha256((token+"\n"+body).encode("utf8")).hexdigest().upper()
+                header = f"AGA2|{token}|{stamp}\n"
+                plan = header + body
+                parts = [self.g / A / f".aga-{token}.{i}.part" for i in range(3)]
+                put(self.g / JOURNAL, plan)
+                if step == "partial":
+                    put(parts[0], (self.g / RECORD).read_bytes()[:9])
+                if step == "swapping":
+                    for src,dst in zip(files,parts):
+                        shutil.copyfile(self.g/src,dst)
+                    (self.g/RECORD).rename(str(self.g/RECORD)+".zhcn-old")
+                if step == "done":
+                    shutil.copyfile(self.g/MIRROR,str(self.g/MIRROR)+".zhcn-old")
+                # 两个目录中的未完成状态不能彼此误认，未知同名文件不得认领。
+                foreign = self.g / A / ".aga-abcd.0.part"
+                put(foreign,"无归属证据")
+                self.original[foreign.relative_to(self.g)] = digest(foreign)
+                for conflict in (self.g / CORE.with_name("BepInEx.Core.dll"),
+                                 self.g / ".alicegear-zhcn.pending",self.g / (str(INI)+".zhcn-new")):
+                    put(conflict,"冲突")
+                    self.run("new",action,4)
+                    conflict.unlink()
+                put(self.g/JOURNAL,plan[:-1])
+                self.run("new",action,4)
+                put(self.g/JOURNAL,plan)
+                with (self.g/JOURNAL).open("rb"):
+                    self.run("new",action,4)
+                self.run("new","check",4)
+                self.run("new",action)
+                if action=="install":
+                    require(tree(self.g)==good|{foreign.relative_to(self.g):digest(foreign)}, "重试未完成或残留临时文件")
+                    self.run("new","check")
+                    self.run("new","uninstall")
+                self.cleared()
 
     def combined_failures(self):
         files = [Path("BepInEx") / name for name in ("config/BepInEx.cfg", "LogOutput.log",
@@ -1141,7 +1941,11 @@ class Matrix:
         def corrupt(f, both=True):
             p = Path(str(self.g / f) + ".zhcn-backup")
             original = p.read_bytes()
-            for bad in (b"", bytes([original[0]^1])+original[1:], None):
+            # 日志、缓存丢失可以继续，但已存在的受损备份仍须被拦住；缺件走 recovery_routes。
+            damaged = [b"", bytes([original[0]^1])+original[1:]]
+            if f not in files[1:]:
+                damaged.append(None)
+            for bad in damaged:
                 if bad is None:
                     p.unlink()
                 else:
@@ -1359,8 +2163,13 @@ class Matrix:
                 (self.g / file).unlink()
             else:
                 put(self.g / file, damage)
+                value = digest(self.g/file)
+                target = saved_file(file,value)
             self.run("new", "check", 4)
-            self.run("new")
+            out = self.run("new")
+            if damage is not None:
+                require(str(target) in out, "未报告被替换文件去向")
+                good[target] = self.original[target] = value
             require(tree(self.g) == good, f"同版修复失败 {file}")
         with (self.g / CORE).open("rb"):
             self.run("new", "uninstall", 4)
@@ -1529,8 +2338,9 @@ class Matrix:
         doc["backup"].extend([path, path.upper().replace("/", "\\")])
         put(self.g / path, "加载时生成的文件")
         put(self.g / (path + ".zhcn-backup"), "原配置")
-        before[Path(path)] = hashlib.sha256("原配置".encode()).hexdigest()
-        doc["originalHashes"][path] = before[Path(path)].upper()
+        before[Path(path)] = digest(self.g / path)
+        before[Path(path + ".zhcn-backup")] = hashlib.sha256("原配置".encode()).hexdigest()
+        doc["originalHashes"][path] = before[Path(path + ".zhcn-backup")].upper()
         # 两份都登记了同一条归属，仅路径的形式和重复次数不同。
         mirror = dict(doc, backup=[str(INI), str(Path(path))])
         put(self.g / MIRROR, json.dumps(mirror))
@@ -1618,6 +2428,16 @@ def main():
         matrix.original_hashes()
         matrix.combined_failures()
         matrix.record_conflicts()
+        matrix.retained_locations()
+        matrix.user_changes()
+        matrix.retention_edges()
+        matrix.joint_changes()
+        matrix.joint_backups()
+        matrix.release_edges()
+        matrix.interrupted()
+        matrix.recovery_routes()
+        matrix.staged_writes()
+        matrix.recover_copy()
         matrix.finish()
         matrix.write("result", dict(groups=matrix.scenarios, commands=matrix.count, refusalsUnchanged=matrix.refusals, dlls=matrix.components))
         print(f"通过 {matrix.scenarios} 组，真实安装器命令 {matrix.count} 次")

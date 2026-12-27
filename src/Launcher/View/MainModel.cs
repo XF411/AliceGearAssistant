@@ -96,7 +96,8 @@ namespace AliceGearAssistant.Launcher
         /// <summary>插件里有一轮在跑，不管是谁开始的。</summary>
         bool PluginRunning => link.Now.Status != null && !link.Now.Status.Idle;
         public bool IsRunning => run != null || PluginRunning;
-        public bool CanStart => !IsRunning && !installing;
+        public bool IsInstalling => installing || run?.UpdatingPlugin == true;
+        public bool CanStart => !IsRunning && !IsInstalling;
         public bool CanStop => IsRunning && !(run?.Stopping ?? link.Now.Status.State == "stopping");
         public string StartButton => mood == "done" ? "再跑一次" : "开始";
         public string StopButton => CanStop ? "停止" : "正在停止…";
@@ -282,7 +283,7 @@ namespace AliceGearAssistant.Launcher
             {
                 var broken = plugin != PluginState.Missing;
                 title = broken ? "插件缺了文件" : "先把插件装进游戏";
-                text = (broken ? "可能被杀毒软件删了。补上以后，把游戏文件夹加进信任区。" : "需要的东西都在本程序里。不改游戏原有的文件，随时可以卸载。") + (s.Pid != 0 ? "请先关掉游戏。" : "");
+                text = (broken ? "有文件不见了，可能是被杀毒软件隔离了。请打开杀毒软件的隔离区或保护历史记录看一下。确认安装包是从可靠的地方下载的，再点“修复”。" : "需要的东西都在本程序里。不改游戏原有的文件，随时可以卸载。") + (s.Pid != 0 ? "请先关掉游戏。" : "");
                 if (s.Pid == 0) Offer(broken ? "修复" : "安装", () => { _ = Install(); });
             }
             else if (settingsProblem != null && mood == "ready") { title = "设置有问题"; text = settingsProblem; }
@@ -488,6 +489,7 @@ namespace AliceGearAssistant.Launcher
         /// <summary>重新检查游戏目录、BepInEx 和插件。窗口回到前面时也会调用。</summary>
         public void CheckFolder()
         {
+            if (IsInstalling) return;
             try
             {
                 folder = settings.Folder();
@@ -511,14 +513,14 @@ namespace AliceGearAssistant.Launcher
         public bool CanInstall => folder != null && conflict == null && link.Now.Pid == 0 && run == null && !installing;
         public string About => "版本 " + Installer.Version + "。非官方工具，与 COLOPL、Pyramid 无关。使用第三方工具可能违反游戏条款，风险自负。";
 
-        public Task<bool> Install() => Change(f => { f.Install(); return "插件已安装，版本 " + f.InstalledVersion; });
+        public Task<bool> Install() => Change(f => { f.Install(); return "插件已安装，版本 " + f.InstalledVersion + f.InstallNotice; });
         public Task<bool> Remove() => Change(f => f.Remove());
 
         /// <summary>装或卸，返回做成没有。放到后台做，等管理员确认时窗口不会卡住。</summary>
         async Task<bool> Change(Func<GameFolder, string> act)
         {
             var f = folder;
-            if (installing || f == null) return false;
+            if (IsInstalling || IsRunning || f == null) return false;
             installing = true;
             var ok = false;
             Update();

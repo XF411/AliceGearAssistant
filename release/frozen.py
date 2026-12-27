@@ -55,6 +55,7 @@ def exe_hash(p):
 
 
 def seal(a):
+    require(a.commit and re.fullmatch("[0-9a-f]{40}",a.commit), "冻结前必须核实源码提交号")
     directory = a.seal.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     root = ROOT.parent
@@ -64,7 +65,11 @@ def seal(a):
     for name in (RUNNER, RUNNER+".config", LAUNCH, LAUNCH+".config"):
         sources["runner/"+name] = a.runner.parent/name
     sys.path.insert(0, str(root/"tests"))
-    from upgrade import HISTORY, OLD_LOADERS
+    from upgrade import HISTORY, OLD_LOADERS, DEV, DEV_SHA256
+    if a.version.startswith("0.1.0-beta."):
+        development = a.history/DEV
+        require(sha(development)==DEV_SHA256, "旧开发版来源不符")
+        sources["archives/"+DEV]=development
     extra = {}
     if a.extra:
         extra = json.loads(a.extra.read_text(encoding="utf-8-sig"))
@@ -77,7 +82,7 @@ def seal(a):
         sources["archives/"+name] = p
     for name, p in sources.items():
         copy(p, directory/"inputs"/name)
-    data = dict(version=a.version, previous=a.previous, released=a.released, files={n:sha(p) for n,p in sources.items()})
+    data = dict(commit=a.commit, version=a.version, previous=a.previous, released=a.released, files={n:sha(p) for n,p in sources.items()})
     manifest = directory/"manifest.json"
     manifest.write_text(json.dumps(data,indent=2,sort_keys=True), encoding="utf8")
     script = directory/"frozen.py"
@@ -92,6 +97,7 @@ def verify(a):
     manifest = ROOT/"manifest.json"
     require(sha(manifest) == a.hash, "冻结输入清单不匹配")
     data = json.loads(manifest.read_text(encoding="utf8"))
+    require(re.fullmatch("[0-9a-f]{40}",data.get("commit","")), "冻结清单缺源码提交号")
     inputs = ROOT/"inputs"
     files = data["files"]
     names = {p.relative_to(inputs).as_posix() for p in inputs.rglob("*") if p.is_file()}
@@ -140,7 +146,7 @@ def verify(a):
         require(not a.zh_candidate or sha(zh) == a.sha256.lower(), "汉化候选改变")
         result = json.loads((a.evidence/"result.json").read_text(encoding="utf8"))
         require(result["commands"] > 0 and result["groups"] > 0, "无有效验收结果")
-        (a.evidence/"frozen.json").write_text(json.dumps(dict(manifest=a.hash, script=sha(Path(__file__)),
+        (a.evidence/"frozen.json").write_text(json.dumps(dict(commit=data["commit"], manifest=a.hash, script=sha(Path(__file__)),
             entry=sha(ROOT/"联合复核.ps1"), zh=a.sha256, historyOnly=a.history_only),indent=2),encoding="utf8")
 
 
@@ -148,7 +154,7 @@ def main():
     parser = argparse.ArgumentParser()
     for arg in ("seal","runner","history","zh-history","candidate","extra","zh-candidate","evidence"):
         parser.add_argument("--"+arg,type=Path)
-    for arg in ("version","previous","released","hash","sha256"):
+    for arg in ("version","previous","released","hash","sha256","commit"):
         parser.add_argument("--"+arg)
     parser.add_argument("--history-only",action="store_true")
     parser.add_argument("--verify-only",action="store_true")

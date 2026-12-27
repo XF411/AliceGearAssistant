@@ -22,6 +22,8 @@ namespace AliceGearAssistant.Launcher
         public string AssistantLogStamp { get => data.Text("assistantLogStamp"); set => data["assistantLogStamp"] = value; }
         public string PreviousHash { get; set; }
         public Dictionary<string, string> OriginalHashes { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, string> InstalledHashes { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public bool HasInstalledHashes => data.ContainsKey(Key("installedHashes"));
         public List<string> ExistingPlugins { get; }
         public bool SupportsPreserve => data.ContainsKey(Key("preserve"));
         public List<string> Preserve { get; }
@@ -42,14 +44,17 @@ namespace AliceGearAssistant.Launcher
             PreviousDll = data.Flag("previousDll");
             CreatedLog = data.Flag("createdLog");
             PreviousHash = data.Text("previousHash");
-            var originals = zh ? "Originals" : "originalHashes";
-            if (data.ContainsKey(originals))
+            ReadHashes(zh ? "Originals" : "originalHashes", OriginalHashes);
+            ReadHashes(Key("installedHashes"), InstalledHashes);
+
+            void ReadHashes(string key, Dictionary<string, string> output)
             {
-                if (!(data[originals] is Dictionary<string, object> hashes)) throw new FormatException();
+                if (!data.ContainsKey(key)) return;
+                if (!(data[key] is Dictionary<string, object> hashes)) throw new FormatException();
                 foreach (var pair in hashes)
                 {
-                    if (!(pair.Value is string hash) || hash.Length != 64) throw new FormatException();
-                    OriginalHashes.Add(pair.Key.Replace('/', '\\'), hash);
+                    if (!(pair.Value is string hash) || hash.Length != 64 || !hash.All(Uri.IsHexDigit)) throw new FormatException();
+                    output.Add(pair.Key.Replace('/', '\\'), hash.ToUpperInvariant());
                 }
             }
             ExistingPlugins = !zh && data.ContainsKey("existingPlugins") ? ReadList("existingPlugins") : new List<string>();
@@ -64,6 +69,21 @@ namespace AliceGearAssistant.Launcher
                     throw new FormatException();
                 return items.Cast<string>().Select(f => f.Replace('/', '\\')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             }
+        }
+
+        // 截断位置可能恰在内层对象的右花括号后。只识别语法损坏或完全空白，
+        // 可解析但归属字段错误的记录不能跳过核验。
+        public static bool Unreadable(string path)
+        {
+            var text = File.ReadAllText(path).Trim().Trim('\0').Trim();
+            if (text.Length == 0 || !text.StartsWith("{") || !text.EndsWith("}")) return true;
+            try
+            {
+                return new JavaScriptSerializer().DeserializeObject(text) is Dictionary<string, object> values
+                    && values.Count == 0;
+            }
+            catch (Exception e) when (e is ArgumentException || e is InvalidOperationException || e is FormatException)
+            { return true; }
         }
 
         public static InstallRecord Read(string path, bool zh = false)
@@ -93,6 +113,9 @@ namespace AliceGearAssistant.Launcher
                 && Equal(LegacyLoader, other.LegacyLoader) && Equal(LegacyBackup, other.LegacyBackup)
                 && Equal(Loader, transferred ? other.Loader.Concat(other.LegacyLoader) : other.Loader)
                 && Equal(Backup, transferred ? other.Backup.Concat(other.LegacyBackup) : other.Backup)
+                && HasInstalledHashes == other.HasInstalledHashes
+                && InstalledHashes.Count == other.InstalledHashes.Count
+                && InstalledHashes.All(p => other.InstalledHashes.TryGetValue(p.Key, out var hash) && p.Value == hash)
                 && OriginalHashes.Count == other.OriginalHashes.Count
                 && OriginalHashes.All(p => other.OriginalHashes.TryGetValue(p.Key, out var value)
                     && string.Equals(p.Value, value, StringComparison.OrdinalIgnoreCase));
@@ -113,13 +136,15 @@ namespace AliceGearAssistant.Launcher
                     data["previousHash"] = PreviousHash;
                 }
                 if (OriginalHashes.Count > 0) data["originalHashes"] = OriginalHashes;
+                else data.Remove("originalHashes");
                 if (ExistingPlugins.Count > 0) data["existingPlugins"] = ExistingPlugins;
                 data.Remove("legacyZhLoader");
                 data.Remove("legacyZhBackup");
                 if (LegacyLoader.Count > 0) data["legacyZhLoader"] = LegacyLoader;
                 if (LegacyBackup.Count > 0) data["legacyZhBackup"] = LegacyBackup;
             }
-            if (chinese && SupportsPreserve && OriginalHashes.Count > 0) data["Originals"] = OriginalHashes;
+            if (HasInstalledHashes || InstalledHashes.Count != 0) data[Key("installedHashes")] = InstalledHashes;
+            if (chinese && SupportsPreserve && (OriginalHashes.Count > 0 || data.ContainsKey("Originals"))) data["Originals"] = OriginalHashes;
             // 即使当前没有要保护的文件也要写空数组。另一方以字段是否存在区分能力。
             if (!chinese || SupportsPreserve) data[Key("preserve")] = Preserve.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             return new JavaScriptSerializer().Serialize(data);

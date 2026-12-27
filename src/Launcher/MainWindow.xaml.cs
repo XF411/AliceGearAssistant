@@ -75,6 +75,12 @@ namespace AliceGearAssistant.Launcher
 
         protected override void OnClosing(CancelEventArgs e)
         {
+            if (model.IsInstalling)
+            {
+                e.Cancel = true;
+                base.OnClosing(e);
+                return;
+            }
             CommitFocused();
             if (model.IsRunning && MessageBox.Show(this, "任务还在跑。关掉本程序后，游戏里的任务会继续，但不会再自动重启或关闭游戏。\n\n确定关掉吗？", "AliceGearAssistant", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 e.Cancel = true;
@@ -135,7 +141,7 @@ namespace AliceGearAssistant.Launcher
 
         async void RemovePlugin(object sender, RoutedEventArgs e)
         {
-            if (MessageBox.Show(this, "会从游戏里删掉插件和它的运行记录。BepInEx 如果是本程序装的、又没有别的插件在用，会一起删掉。游戏本身不受影响。\n\n确定卸载吗？", "AliceGearAssistant", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
+            if (MessageBox.Show(this, "会卸载助手，你的设置和运行记录会留下。\n如果安装前就有手动放进去的助手插件，会恢复成原来那份。由助手安装的 BepInEx 没有别的插件在用时，会一起移除。\n\n确定卸载吗？", "AliceGearAssistant", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
                 await model.Remove();
         }
 

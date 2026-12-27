@@ -29,21 +29,32 @@ namespace AliceGearAssistant.Launcher.Tests
             Check("全新安装", f.Ready && f.Loader() == LoaderState.Good && File.Exists(At("winhttp.dll")) && File.Exists(At(@"BepInEx\core\0Harmony.dll")));
             var installed = Tree();
             Directory.CreateDirectory(At(@"BepInEx\plugins\AliceGearAssistant\runtime\results"));
-            foreach (var made in new[] { @"BepInEx\plugins\AliceGearAssistant\runtime\session.json", @"BepInEx\plugins\AliceGearAssistant\runtime\results\1.json", @"BepInEx\config\BepInEx.cfg", @"BepInEx\cache\chainloader_typeloader.dat", @"BepInEx\LogOutput.log" })
+            var runtime = new[] { @"BepInEx\plugins\AliceGearAssistant\runtime\session.json", @"BepInEx\plugins\AliceGearAssistant\runtime\results\1.json", @"BepInEx\config\BepInEx.cfg", @"BepInEx\cache\chainloader_typeloader.dat", @"BepInEx\LogOutput.log" };
+            foreach (var made in runtime)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(At(made)));
                 File.WriteAllText(At(made), "x");
             }
             var said = f.Remove();
-            Check("卸完和没装过一样", Same(Tree(), full) && said.Contains("BepInEx 也一起删掉了"), said);
+            Check("卸完保留运行文件和日志", runtime.All(x => File.ReadAllText(At(x)) == "x") &&
+                !File.Exists(At("winhttp.dll")) && !File.Exists(Path.Combine(f.PluginDir, "AliceGearAssistant.dll")) && said.Contains("runtime"), said);
             Refused("没装时不能卸", "没有装插件", () => f.Remove());
 
+            full = Start();
             f.Install();
+            installed = Tree();
             File.Delete(At(@"BepInEx\core\0Harmony.dll"));
             File.WriteAllText(At(@"BepInEx\core\BepInEx.Preloader.dll"), "");
             File.WriteAllText(At("winhttp.dll"), "");
             Check("缺文件看得出来", f.Loader() == LoaderState.Broken && f.Conflict() == null);
             f.Install();
+            var retained = Directory.GetFiles(At("AliceGearAssistant-保留"));
+            Check("损坏文件在修复时另存", retained.Length == 2 && retained.All(path => new FileInfo(path).Length == 0));
+            var lines = f.InstallNotice.Split(new[] { Environment.NewLine }, StringSplitOptions.None);
+            Check("修复提示逐行列出可直接使用的相对路径", lines.Length == 3 && lines[0].Contains("已另外保存一份") &&
+                retained.All(path => lines.Skip(1).Any(line => At(line) == path)), f.InstallNotice);
+            foreach (var path in retained) File.Delete(path);
+            Directory.Delete(At("AliceGearAssistant-保留"));
             Check("补齐", Same(Tree(), installed));
             foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories).Where(x => !x.Contains("alice_main"))) File.SetAttributes(file, FileAttributes.ReadOnly);
             f.Install();
@@ -117,8 +128,13 @@ namespace AliceGearAssistant.Launcher.Tests
             Check("失败后还原，不留临时文件", Same(Tree(), mine));
             using (File.Open(At(@"BepInEx\core\0Harmony.dll"), FileMode.Open, FileAccess.Read, FileShare.Read))
                 Refused("卸到一半被占用", "没有完成", () => f.Remove());
-            f.Remove();
-            Check("放开后能接着卸干净", Same(Tree(), Before));
+            Check("卸载遇锁后原件不变", Same(Tree(), mine));
+            said = f.Remove();
+            retained = Directory.GetFiles(At("AliceGearAssistant-保留"));
+            Check("解锁后保留两份修改并列出路径", retained.Length == 2 &&
+                retained.Any(path => File.ReadAllText(path) == "旧的") && retained.Any(path => new FileInfo(path).Length == 0) &&
+                retained.All(path => said.Contains(Path.GetFileName(path))), said);
+            Check("加载目录没有剩下旧插件和失效引导", !Directory.Exists(At("BepInEx")) && !File.Exists(At("winhttp.dll")));
 
             foreach (var (what, word, act) in new (string, string, Action)[]
             {

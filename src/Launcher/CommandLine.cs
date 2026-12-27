@@ -55,7 +55,7 @@ namespace AliceGearAssistant.Launcher
                     case "--check": case "--install": case "--uninstall": case "--help": command = args[i].Substring(2); break;
                     case "--exit": exit = true; break;
                     case "--share": share = true; break;      // 测试用：普通权限下也放开几处写入权限，见 Installer.Share
-                    case "--note" when hasValue: note = args[++i]; break;      // 提权重开时，把失败原因写到这个文件
+                    case "--note" when hasValue: note = Program.NotePath(args[++i]); break;      // 仅接收本次结果的随机标识
                     case "--game" when hasValue:
                         settings.GameDir = args[++i];
                         if (settings.GameDir.IndexOfAny(Path.GetInvalidPathChars()) < 0 && !string.IsNullOrWhiteSpace(settings.GameDir)) break;
@@ -65,12 +65,22 @@ namespace AliceGearAssistant.Launcher
                 }
             }
 
-            int Refuse(string why)
+            void Report(string message)
             {
-                Console.Error.WriteLine(why);
-                try { if (note != null) File.WriteAllText(note, why); }
+                Console.Error.WriteLine(message.TrimStart('。'));
+                if (note == null) return;
+                try
+                {
+                    using (var file = new FileStream(note, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    using (var writer = new StreamWriter(file, utf8)) writer.Write(message);
+                }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException)
                 { Console.Error.WriteLine(e.Message); }
+            }
+
+            int Refuse(string why)
+            {
+                Report(why);
                 return RunReport.NotStarted;
             }
 
@@ -89,11 +99,16 @@ namespace AliceGearAssistant.Launcher
                     return report.ExitCode;
                 case "check": return Check(settings, Print);
                 case "install":
-                    try { (settings.Folder() ?? throw new UserError("找不到游戏目录，请用 --game 指定")).Install(share); }
+                    try
+                    {
+                        var folder = settings.Folder() ?? throw new UserError("找不到游戏目录，请用 --game 指定");
+                        folder.Install(share);
+                        if (folder.InstallNotice.Length > 0) Report(folder.InstallNotice);
+                    }
                     catch (UserError e) { return Refuse(e.Message); }
                     return Check(settings, Print);
                 case "uninstall":
-                    try { Console.Error.WriteLine((settings.Folder() ?? throw new UserError("找不到游戏目录，请用 --game 指定")).Remove()); return RunReport.Ok; }
+                    try { Report((settings.Folder() ?? throw new UserError("找不到游戏目录，请用 --game 指定")).Remove()); return RunReport.Ok; }
                     catch (UserError e) { return Refuse(e.Message); }
                 case "help": Console.WriteLine(Help); return 0;
                 default: Console.Error.WriteLine(Help); return RunReport.BadArguments;

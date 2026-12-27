@@ -26,6 +26,7 @@ namespace AliceGearAssistant.Launcher
         }
 
         /// <summary>插件开始跑之前（或重启时）在做什么；任务在跑时是 null，看 GameLink 的状态。</summary>
+        public bool UpdatingPlugin { get; private set; }
         public string Phase { get; private set; } = "准备";
         /// <summary>重启前已经有结果的任务。</summary>
         public List<TaskResult> Kept { get; } = new List<TaskResult>();
@@ -121,9 +122,11 @@ namespace AliceGearAssistant.Launcher
                 {
                     // 可能要等管理员确认，不能占着界面线程
                     Phase = "更新插件";
-                    await Task.Run(() => folder.Install());
+                    UpdatingPlugin = true;
+                    try { await Task.Run(() => folder.Install()); }
+                    finally { UpdatingPlugin = false; }
                     if (!folder.Ready) throw new UserError("插件更新后重新检查未通过，未启动游戏。请先修复安装");
-                    log.Info("插件已更新到 " + folder.InstalledVersion);
+                    log.Info("插件已更新到 " + folder.InstalledVersion + folder.InstallNotice);
                 }
                 Phase = "等 DMM 启动游戏";
                 log.Info("启动游戏");

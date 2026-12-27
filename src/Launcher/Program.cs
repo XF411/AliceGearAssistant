@@ -9,20 +9,25 @@ namespace AliceGearAssistant.Launcher
     static class Program
     {
         /// <summary>游戏在受保护的文件夹里时，以管理员身份重开自己去装或卸，等它做完。做成返回 null，否则返回原因。</summary>
-        static string Elevate(string action, string dir)
+        static string Elevate(string action, string dir, Action<string> report)
         {
-            // 提权后的进程没有地方说话，让它把失败原因写到文件里
+            // 通过本次唯一的临时文件回传保留路径或失败原因。子进程不得覆盖已有文件。
             string note = null;
             try
             {
-                note = Path.GetTempFileName();
+                var id = Guid.NewGuid().ToString("N");
+                note = NotePath(id);
                 dir = Path.GetFullPath(dir).TrimEnd('\\', '/') + "/";
-                using (var p = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, $"--{action} --game \"{dir}\" --note \"{note}\"") { Verb = "runas", UseShellExecute = true }))
+                using (var p = Process.Start(new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName, $"--{action} --game \"{dir}\" --note \"{id}\"") { Verb = "runas", UseShellExecute = true }))
                 {
                     p.WaitForExit();
-                    if (p.ExitCode == 0) return null;
+                    if (p.ExitCode == 0)
+                    {
+                        if (File.Exists(note)) report(File.ReadAllText(note));
+                        return null;
+                    }
                 }
-                var why = File.ReadAllText(note).Trim();
+                var why = File.Exists(note) ? File.ReadAllText(note).Trim() : "";
                 return why.Length > 0 ? why : "没有完成，请核对文件权限和安装目录";
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223) { return "游戏装在受保护的文件夹里，要在弹出的窗口点“是”才能继续"; }
@@ -34,6 +39,9 @@ namespace AliceGearAssistant.Launcher
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
             }
         }
+
+        internal static string NotePath(string token) => Guid.TryParseExact(token, "N", out var id)
+            ? Path.Combine(Path.GetTempPath(), "AliceGearAssistant-" + id.ToString("N") + ".tmp") : null;
 
         [STAThread]
         static int Main(string[] args)
