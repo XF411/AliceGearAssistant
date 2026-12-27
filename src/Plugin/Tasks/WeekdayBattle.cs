@@ -61,13 +61,17 @@ namespace AliceGearAssistant
             if (!Param.Is(p) || !Matches(index.Get<int>(quest.Get(p)), Convert.ToInt32(difficulty.Get(p)),
                 Convert.ToInt32(state.Get(p)), hash.Call<uint>(null, sectionId.Get<string>(section.Get(p))), stage.Id))
                 throw TaskEnd.Blocked("普通备战关卡或通关状态与计划不符，未出击");
-            if (AutoBattleTask.DailyTickets() != 0 || !PlayerParties.All()[PlayerParties.Current].Has.Contains("2/" + stage.Weapon))
+            var parties = PlayerParties.All();
+            var current = PlayerParties.Current;
+            if (AutoBattleTask.DailyTickets() != 0 || current < 0 || current >= parties.Count || !parties[current].Has.Contains("2/" + stage.Weapon))
                 throw TaskEnd.Blocked("余票或武器与计划不符，未出击");
         }
 
-        public static IEnumerator Play(TaskContext ctx, Weekday stage, List<DailyMission> missions, Action lostBattle)
+        public static IEnumerator Play(TaskContext ctx, Weekday stage, List<DailyMission> missions, BattleWindow window, Action lostBattle)
         {
             if (!Api.Ok || !StoryTask.CombatApi.Ok) throw TaskEnd.Blocked("普通出击自检未通过，未补关");
+            var selected = new[] { stage };
+            window.CheckStages(selected);
             yield return Weekday.OpenStage(stage.Id, () => Briefing.Is(Page));
             yield return Quest.Settle();
             yield return StoryTask.SelectSupporter(true);
@@ -81,16 +85,22 @@ namespace AliceGearAssistant
                 yield return 1f;
             }
             ctx.Step($"普通出击，第 {best + 1} 编队，{Weekday.Gun(stage.Weapon)}");
-            yield return Ui.Click("普通出击", () => { Check(stage); return submit.Get<Component>(Page); },
-                () => Windows.Top() != null || !Briefing.Is(Page), once: true);
+            void Validate()
+            {
+                window.CheckStages(selected);
+                Check(stage);
+                if (PlayerParties.Current != best) throw TaskEnd.Blocked("普通出击编队已变化，未出击");
+            }
+            yield return Ui.Click("普通出击", () => submit.Get<Component>(Page),
+                () => Windows.Top() != null || !Briefing.Is(Page), once: true, beforePress: Validate);
             if (Windows.Top() != null)
             {
                 yield return Ui.Wait("出击提示", () => Windows.Top()?.Ready == true);
-                Check(stage);
-                if (!ctx.Option("evenIfFull", true) || !CapacityWarning.Known(Windows.Top().Body))
-                    throw TaskEnd.Blocked("普通出击有提示，未确认：" + Windows.Text(Windows.Top().Body));
-                ctx.Warn("超过容量的奖励将丢失：" + Windows.Text(Windows.Top().Body));
-                yield return Windows.Answer("允许容量溢出", true);
+                var dialog = Windows.Top().Body;
+                if (!ctx.Option("evenIfFull", true) || !CapacityWarning.Known(dialog))
+                    throw TaskEnd.Blocked("普通出击有提示，未确认：" + Windows.Text(dialog));
+                ctx.Warn("超过容量的奖励将丢失：" + Windows.Text(dialog));
+                yield return Windows.ConfirmChecked("允许容量溢出", dialog, Validate);
             }
             yield return Ui.Wait("载入单人战斗", () => Ui.Find(Battle) || Quest.OnResult, 150);
             var start = Clock.Now;
@@ -109,7 +119,7 @@ namespace AliceGearAssistant
                     if (Windows.Top()?.Body != prompt || Windows.Buttons(prompt).Count != 2
                         || string.IsNullOrWhiteSpace(expected) || Windows.Text(prompt) != expected.Replace("\n", " "))
                         throw TaskEnd.Blocked("未认出放弃确认框，停止操作，不续关");
-                    yield return Windows.Answer("放弃本场", true);
+                    yield return Windows.ConfirmChecked("放弃本场", prompt, null);
                     lost = true;
                     yield return Ui.Wait("退出失败结算", () => Quest.OnResult, 120);
                     continue;

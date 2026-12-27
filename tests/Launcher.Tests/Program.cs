@@ -36,6 +36,8 @@ namespace AliceGearAssistant.Launcher.Tests
             Settings.LocalDir = Path.Combine(work, "local");
             GameFolder.Bundled = Path.Combine(work, "bundled", "AliceGearAssistant.dll");
             var only = Arg(args, "--only");
+            // 纯逻辑回归，不打开应用、不查询或清理游戏进程。
+            var logic = new[] { "plan", "schedule", "settings", "report" };
             var tests = new Dictionary<string, Action>
             {
                 ["plan"] = PlanTests, ["schedule"] = ScheduleTests, ["settings"] = SettingsTests, ["folder"] = FolderTests, ["install"] = () => InstallTests.Run(work), ["report"] = ReportTests,
@@ -45,14 +47,15 @@ namespace AliceGearAssistant.Launcher.Tests
             {
                 foreach (var t in tests)
                 {
-                    if (only != null && t.Key != only || only == null && t.Key == "edge") continue;      // 一个进程里只能有一个 WPF 程序，edge 要单独跑
+                    // 一个进程里只能有一个 WPF 程序，edge 要单独跑。
+                    if (only == "logic" ? !logic.Contains(t.Key) : only == null ? t.Key == "edge" : t.Key != only) continue;
                     var clock = Stopwatch.StartNew();
                     try { t.Value(); }
                     catch (Exception e) { Check(t.Key + " 抛出异常", false, e.ToString()); }
                     Console.WriteLine($"{t.Key} {clock.Elapsed.TotalSeconds:0.0} 秒");
                 }
             }
-            finally { StopFake(); }
+            finally { if (only != "logic" && !logic.Contains(only)) StopFake(); }
             Console.WriteLine($"通过 {passed}，不对 {failed}");
             return failed == 0 ? 0 : 1;
         }
@@ -100,7 +103,7 @@ namespace AliceGearAssistant.Launcher.Tests
                 catch (Exception e) when (e is ArgumentException || e is InvalidOperationException) { }
         }
 
-        public static readonly DailyRun.Limits Quick = new DailyRun.Limits
+        public static readonly DailyRunLimits Quick = new DailyRunLimits
         {
             Launch = TimeSpan.FromSeconds(3), LaunchHint = TimeSpan.FromSeconds(1), Plugin = TimeSpan.FromSeconds(3),
             Silent = TimeSpan.FromSeconds(7), Stall = TimeSpan.FromSeconds(2), Exit = TimeSpan.FromSeconds(4),
@@ -154,6 +157,11 @@ namespace AliceGearAssistant.Launcher.Tests
             Check("不打自动战斗时解析一次", noBattle == "analyze", noBattle);
             Check("插件没有的任务不会出现", !Plan.Daily(all.Take(2), _ => true).Contains("verify"));
             Check("什么都没勾", Plan.Daily(all, _ => false).Count == 0);
+            var start = new DateTimeOffset(2026, 12, 26, 22, 59, 59, TimeSpan.FromHours(8));
+            Check("恢复时日服跨日，只拦截尚有出击任务的计划", DailyRun.StaleBattlePlan(new[] { "enter", "auto_battle" }, start, start.AddSeconds(1))
+                && !DailyRun.StaleBattlePlan(new[] { "verify" }, start, start.AddSeconds(1))
+                && !DailyRun.StaleBattlePlan(new[] { "auto_battle" }, start, start.ToUniversalTime()));
+            Check("等待时日服跨 15 点不沿用私房计划", DailyRun.StaleBattlePlan(new[] { "private_multi" }, start.AddHours(15), start.AddHours(15).AddSeconds(1)));
         }
 
         static void ScheduleTests()
@@ -194,6 +202,28 @@ namespace AliceGearAssistant.Launcher.Tests
             var r = Settings.Load();
             Check("存取", r.GameDir == s.GameDir && r.ExitGame && r.ScheduleOn && r.ScheduleTime == "06:30" && !r.IsOn(new TaskInfo { Id = "inbox" }) && r.Option("enter", "fullDownload") is true && r.Option("enter", "x") == null
                 && r.Options.Get("story").Number("until") == 5 && r.Known.Count == 1 && r.Known[0].Name == "甲" && !r.Known[0].DefaultOn);
+            var old = new Settings { Known = new List<TaskInfo> { new TaskInfo { Id = "auto_battle", Name = "用掉每日戦術計画書" } } };
+            old.SetOption("auto_battle", "stage", "1-1");
+            old.SetOption("auto_battle", "switchParty", false);
+            old.Save();
+            var upgraded = Settings.Load();
+            Check("beta.1 升级刷新旧列表，保留主线参数供插件拦截，不代开补关或联机",
+                upgraded.Known.Any(t => t.Id == "auto_battle" && t.Name == "曜日活动")
+                && (string)upgraded.Option("auto_battle", "stage") == "1-1" && upgraded.Option("auto_battle", "switchParty") is false
+                && upgraded.Option("auto_battle", "regularBattle") == null && !upgraded.IsOn(upgraded.Known.Single(t => t.Id == "private_multi")));
+            foreach (var enabled in new[] { false, true })
+            {
+                var beta2 = new Settings();
+                beta2.Tasks["private_multi"] = false;
+                beta2.SetOption("auto_battle", "regularBattle", enabled);
+                beta2.SetOption("auto_battle", "switchParty", false);
+                beta2.SetOption("auto_battle", "evenIfFull", false);
+                beta2.Save();
+                var loaded = Settings.Load();
+                Check("beta.2 补关、换队、容量和联机保持原值 " + enabled, Equals(loaded.Option("auto_battle", "regularBattle"), enabled)
+                    && loaded.Option("auto_battle", "switchParty") is false && loaded.Option("auto_battle", "evenIfFull") is false
+                    && !loaded.IsOn(loaded.Known.Single(t => t.Id == "private_multi")));
+            }
             var file = Path.Combine(Settings.LocalDir, "settings.json");
             File.WriteAllText(file, "{坏了");
             Check("设置坏了用默认值并留备份", Settings.Load().ScheduleTime == "07:00" && File.Exists(file + ".bad"));

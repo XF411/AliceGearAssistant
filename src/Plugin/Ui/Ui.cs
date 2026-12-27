@@ -57,8 +57,9 @@ namespace AliceGearAssistant
         /// once：会消耗东西的动作填 true，只点一次，没看到变化就报失败。
         /// hold：按住多少秒，长按按钮用。
         /// </summary>
-        public static IEnumerator Click(string what, Func<Component> find, Func<bool> done, bool once = false, float hold = 0.06f, float timeout = 20f) =>
-            Act(what, find, null, done, once, hold, timeout);
+        /// beforePress：在指针停稳后、实际按下前，最后核对票种、确认框或房间状态。
+        public static IEnumerator Click(string what, Func<Component> find, Func<bool> done, bool once = false, float hold = 0.06f, float timeout = 20f, Action beforePress = null) =>
+            Act(what, find, null, done, once, hold, timeout, beforePress);
 
         /// <summary>
         /// 点一块区域。用于不是按钮、游戏直接读指针的东西，比如标签页、“点任意处”。
@@ -67,7 +68,7 @@ namespace AliceGearAssistant
         public static IEnumerator Tap(string what, Func<Component> area, Func<Component> owner, Func<bool> done, float hold = 0.06f, float timeout = 20f) =>
             Act(what, area, owner, done, false, hold, timeout);
 
-        static IEnumerator Act(string what, Func<Component> find, Func<Component> owner, Func<bool> done, bool once, float hold, float timeout)
+        static IEnumerator Act(string what, Func<Component> find, Func<Component> owner, Func<bool> done, bool once, float hold, float timeout, Action beforePress = null)
         {
             if (once && done()) throw TaskEnd.Failed($"{what}：还没点就已经满足完成条件，条件写错了");
             var aborted = 0;
@@ -97,7 +98,12 @@ namespace AliceGearAssistant
                 // 按下前那几帧里东西挪开了、上面盖了别的，就不按，回头重新等
                 bool Same() => Why(target, owner, out var now) == null && (now - point).sqrMagnitude < 4f && (owner == null || SameThing(TopAt(point), hit, target));
                 var pressed = false;
-                yield return PressAt(point, hold, Same, () => pressed = true);
+                yield return PressAt(point, hold, () =>
+                {
+                    if (!Same()) return false;
+                    beforePress?.Invoke();
+                    return true;
+                }, () => pressed = true);
                 if (!pressed)
                 {
                     if (++aborted > 20) throw Stuck(what, "要点的东西一直在变");

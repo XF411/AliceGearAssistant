@@ -11,26 +11,18 @@ namespace AliceGearAssistant.Launcher
     /// </summary>
     public sealed class DailyRun
     {
-        /// <summary>各种等待的上限，测试时调小。</summary>
-        public sealed class Limits
-        {
-            public TimeSpan Launch = TimeSpan.FromMinutes(10), LaunchHint = TimeSpan.FromMinutes(1), Plugin = TimeSpan.FromMinutes(3),
-                Silent = TimeSpan.FromMinutes(10), Stall = TimeSpan.FromMinutes(5), Exit = TimeSpan.FromSeconds(40);
-            public int Restarts = 2;
-        }
-
         readonly GameLink link;
         readonly Settings settings;
         readonly Journal log;
-        readonly Limits limits;
+        readonly DailyRunLimits limits;
         bool stop, stopSent;
 
-        public DailyRun(GameLink link, Settings settings, Journal log, Limits limits = null)
+        public DailyRun(GameLink link, Settings settings, Journal log, DailyRunLimits limits = null)
         {
             this.link = link;
             this.settings = settings;
             this.log = log;
-            this.limits = limits ?? new Limits();
+            this.limits = limits ?? new DailyRunLimits();
         }
 
         /// <summary>插件开始跑之前（或重启时）在做什么；任务在跑时是 null，看 GameLink 的状态。</summary>
@@ -44,15 +36,8 @@ namespace AliceGearAssistant.Launcher
         /// <summary>停止。游戏还没开始跑任务就直接结束，否则让插件收尾。</summary>
         public void Stop() => stop = true;
 
-        sealed class StopRun : Exception { }
-
-        /// <summary>整轮没法继续。</summary>
-        sealed class GiveUp : Exception
-        {
-            /// <summary>0 表示由各任务的结果决定。</summary>
-            public readonly int Code;
-            public GiveUp(int code, string why) : base(why) => Code = code;
-        }
+        public static bool StaleBattlePlan(IEnumerable<string> todo, DateTimeOffset started, DateTimeOffset now) =>
+            todo.Any(id => id == "auto_battle" || id == "private_multi") && !DailyWindow.Same(started, now);
 
         /// <param name="choose">根据插件给的任务列表决定跑哪些、什么顺序。</param>
         public async Task<RunReport> Go(Func<List<TaskInfo>, List<string>> choose, bool exitGame)
@@ -76,6 +61,8 @@ namespace AliceGearAssistant.Launcher
                         first = false;
                     }
                     var todo = plan.Skip(Kept.Count).ToList();
+                    if (StaleBattlePlan(todo, report.StartedAt, DateTimeOffset.Now))
+                        throw new GiveUp(RunReport.NeedsHuman, "等待游戏或重启时已跨过日服刷新点，未沿用旧出击计划，请重新开始日常");
                     await Send(game, todo);
                     var why = await WatchRound(game, todo);
                     if (why == null) break;

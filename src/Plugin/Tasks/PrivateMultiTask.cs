@@ -106,13 +106,16 @@ namespace AliceGearAssistant
         public override IEnumerator Run(TaskContext ctx)
         {
             if (!GameState.IsOpen("Multi")) throw TaskEnd.Maintenance("联机维护中");
+            var window = new BattleWindow(ctx.Round);
             int first = -1, previous = -1;
             while (true)
             {
+                window.Check();
                 ctx.Step("读取每日联机次数");
                 yield return MissionWindow.Open();
                 var daily = DailyMission.From(MissionWindow.ReadDaily(ctx.Round)).SingleOrDefault(m => m.Type == DailyMission.Kind.Multi);
                 yield return Windows.CloseAll();
+                window.Check();
                 if (daily == null) throw TaskEnd.Blocked("未识别到每日联机任务，没有创建房间");
                 int left = daily.Left;
                 if (!Expected(daily, previous)) throw TaskEnd.Blocked($"联机条件或进度异常，任务页显示还差 {left} 次，未继续出击");
@@ -142,14 +145,19 @@ namespace AliceGearAssistant
                 if (AccessLevel != 2)
                     yield return Ui.Click("仅限 ID 搜索", () => (Component)buttons.Get<Array>(Access).GetValue(2), () => AccessLevel == 2);
                 ctx.Step("仅限 ID 搜索，创建房间");
-                yield return Ui.Click("创建私房", () => AccessLevel == 2 ? submit.Get<Component>(Windows.Body(Config)) : null,
-                    () => !Windows.Has(Config), once: true);
+                yield return Ui.Click("创建私房", () => submit.Get<Component>(Windows.Body(Config)),
+                    () => !Windows.Has(Config), once: true, beforePress: () =>
+                    {
+                        window.Check();
+                        if (AccessLevel != 2) throw TaskEnd.Blocked("房间权限已变化，未创建房间");
+                    });
                 yield return Ui.Wait("进入自建房间", () => InRoom, 60);
                 yield return Ui.WaitIdle();
                 Check(id);
                 ctx.Step($"第 {6-left}/5 次，确认仅限 ID、单人、自己是房主");
-                yield return Ui.Click("单人准备", () => { Check(id); return button.Get<Component>(ready.Get(Current)); },
-                    () => !InRoom || started.Get<bool>(controller.Get(Current)) || Windows.Top() != null, once: true);
+                void Validate() { window.Check(); Check(id); }
+                yield return Ui.Click("单人准备", () => button.Get<Component>(ready.Get(Current)),
+                    () => !InRoom || started.Get<bool>(controller.Get(Current)) || Windows.Top() != null, once: true, beforePress: Validate);
                 if (Windows.Top() != null)
                 {
                     yield return Ui.Wait("准备提示显示", () => Windows.Top()?.Ready == true);
@@ -158,8 +166,7 @@ namespace AliceGearAssistant
                     if (!ctx.Option("evenIfFull", true) || !CapacityWarning.Known(dialog))
                         throw TaskEnd.Blocked("准备时出现提示，未确认：" + text);
                     ctx.Warn("出击容量提示：" + text);
-                    Check(id);
-                    yield return Windows.Answer("允许容量溢出", true);
+                    yield return Windows.ConfirmChecked("允许容量溢出", dialog, Validate);
                 }
                 yield return Ui.Wait("单人联机开始", () => Ui.Find(Battle), 120);
                 yield return Fight(ctx);
@@ -169,8 +176,10 @@ namespace AliceGearAssistant
                 ctx.Step("解散自己的单人房间");
                 yield return Ui.Click("解散", () => { Check(id); return leave.Get<Component>(Current); }, () => Windows.Has(Windows.Dialog));
                 Check(id);
-                if (Windows.Top()?.Frame != dissolution.Get<Component>(Current)) throw TaskEnd.Blocked("未识别到解散本房间的确认框");
-                yield return Windows.Answer("解散单人房", true);
+                var confirm = Windows.Top();
+                if (confirm?.Frame != dissolution.Get<Component>(Current) || confirm?.Body == null)
+                    throw TaskEnd.Blocked("未识别到解散本房间的确认框");
+                yield return Windows.ConfirmChecked("解散单人房", confirm.Body, () => Check(id));
                 yield return Ui.Wait("离开单人房", () => !InRoom, 60);
                 yield return Home.Go(ctx);
             }

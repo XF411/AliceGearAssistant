@@ -35,6 +35,9 @@ namespace AliceGearAssistant
         /// <summary>现在选中的编队序号，从 0 开始。</summary>
         public static int Current => shown.Get<int>(editor.Get());
 
+        // 首次打开备战前编辑器可能还不存在。游戏初始页是 0，出发时必须再读已显示的实际队伍。
+        public static int InitialIndex => shown.Get(editor.Get()) is int index ? index : 0;
+
         public bool Meets(DailyMission m) => m.Type == DailyMission.Kind.Weapon
             ? m.Args.Length == 2 && Has.Contains(m.Args[0] + "/" + m.Args[1])
             : m.NeedsActress && m.Args.Length > 0 && Has.Contains(hash.Call<uint>(null, m.Args[0]).ToString());
@@ -52,7 +55,12 @@ namespace AliceGearAssistant
         {
             foreach (DictionaryEntry group in groups.Get<IDictionary>(setting.Get(user.Get())))
                 if (group.Key.ToString() == "Normal" && group.Value is IDictionary all)
-                    return all.Keys.Cast<int>().OrderBy(i => i).Select(i => Read(all[i])).ToList();
+                {
+                    // 选择按钮用游戏原始下标，不可把缺页压缩成前一队。
+                    var keys = all.Keys.Cast<int>().OrderBy(i => i).ToList();
+                    if (!keys.SequenceEqual(Enumerable.Range(0, keys.Count))) throw TaskEnd.Blocked("编队页码不连续，未换队");
+                    return keys.Select(i => Read(all[i])).ToList();
+                }
             throw TaskEnd.Failed("读不到编队");
         }
 

@@ -26,6 +26,7 @@
     <Resource Include="Fonts\*.ttf" />
     <!-- 接口两端用同一份 JSON 代码 -->
     <Compile Include="..\Plugin\Core\Json.cs" Link="Core\Json.cs" />
+    <Compile Include="..\Plugin\Core\DailyWindow.cs" Link="Core\DailyWindow.cs" />
   </ItemGroup>
   <!-- 插件和 BepInEx 都嵌进 exe，拿到一个文件就能装 -->
   <ItemGroup>

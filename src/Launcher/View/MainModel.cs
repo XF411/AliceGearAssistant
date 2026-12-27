@@ -18,7 +18,7 @@ namespace AliceGearAssistant.Launcher
         readonly Settings settings;
         readonly Journal log = new Journal();
         readonly GameLink link;
-        readonly DailyRun.Limits limits;
+        readonly DailyRunLimits limits;
         DailyRun run;
         RunReport last;
         GameFolder folder;
@@ -29,7 +29,7 @@ namespace AliceGearAssistant.Launcher
         TimeSpan scheduleSteady = Steady.Now;
         bool closed, asked, installing;
 
-        public MainModel(DailyRun.Limits limits = null)
+        public MainModel(DailyRunLimits limits = null)
         {
             this.limits = limits;
             log.Added += line =>

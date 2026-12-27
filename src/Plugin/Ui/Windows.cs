@@ -7,31 +7,6 @@ using UnityEngine.UI;
 
 namespace AliceGearAssistant
 {
-    /// <summary>一个打开着的窗口。</summary>
-    public sealed class GameWindow
-    {
-        /// <summary>外框：小窗、全屏窗或标题阶段的窗。登录奖励没有外框，和 Body 是同一个。</summary>
-        public Component Frame;
-        /// <summary>内容。它的类型决定这是什么窗；还没载入时是 null。</summary>
-        public Component Body;
-        /// <summary>开窗动画做完了。</summary>
-        public bool Ready;
-
-        public string BodyType => Body ? Body.GetType().FullName : "";
-        public bool IsDanger => Body && SafetyRules.IsDangerWindow(BodyType, Body.name);
-
-        /// <summary>关闭或取消按钮；没有就是 null。通用对话框请用 Windows.Close 和 Windows.Answer。</summary>
-        public Component CloseButton
-        {
-            get
-            {
-                foreach (var name in new[] { "closeBtn_", "cancelBtn_", "cancelBuyBtn_", "noBtn_", "backBtn_", "close_", "closeButton_", "okBtn_" })
-                    if (Peek.Get<Component>(Body, name) is Button b && Ui.Visible(b)) return b;
-                return Peek.Get<Component>(Frame, "closeBtn_") is Button f && Ui.Visible(f) ? f : null;
-            }
-        }
-    }
-
     /// <summary>窗口的查找、关闭和回答。判断是什么窗只看类型，不看文字。</summary>
     public static class Windows
     {
@@ -93,6 +68,23 @@ namespace AliceGearAssistant
             yield return Ui.Wait(what + "的确认窗", () => Has(Dialog), timeout);
             var body = Body(Dialog);
             yield return Ui.Click(what + (yes ? "：确定" : "：取消"), () => DialogButton(body, yes), () => Gone(body), once: yes);
+        }
+
+        /// <summary>出击相关的确认只能点刚核对过的那一个。等按钮停稳期间可能出现其他对话框。</summary>
+        public static IEnumerator ConfirmChecked(string what, Component dialog, Action validate)
+        {
+            var text = Text(dialog);
+            var button = DialogButton(dialog, true);
+            void Guard()
+            {
+                var top = Top();
+                if (!dialog || !Dialog.Is(dialog) || top?.Ready != true || top.Body != dialog
+                    || Text(dialog) != text || Buttons(dialog).Count != 2 || !button || DialogButton(dialog, true) != button)
+                    throw TaskEnd.Blocked(what + "的确认框发生变化，未确认");
+                validate?.Invoke();
+            }
+            Guard();
+            return Ui.Click(what, () => button, () => Gone(dialog), once: true, beforePress: Guard);
         }
 
         /// <summary>关掉最上面的窗口，等它消失。认不出怎么关就报要人处理。</summary>
@@ -236,50 +228,6 @@ namespace AliceGearAssistant
             var path = new List<int>();
             for (; t != null; t = t.parent) path.Insert(0, t.GetSiblingIndex());
             return path;
-        }
-    }
-
-    /// <summary>新手引导的箭头和角色提示。</summary>
-    public static class Guide
-    {
-        public static readonly ApiGroup Api = new ApiGroup("新手引导");
-
-        static readonly GameType Arrow = Api.Type("Common.TutorialMask.Arrow");
-        static readonly GameMember arrowTarget = Arrow.Member("btn_");
-        static readonly GameType Talk = Api.Type("Common.TutorialMask.Hitokoe");
-        static readonly GameMember talkArea = Talk.Member("mainPIC_");
-        static readonly GameMember talkText = Talk.Member("msgLbl_");
-
-        /// <summary>有箭头或角色提示在等操作。只有文字、不用点的箭头不算。</summary>
-        public static bool Active => Ui.Find(Talk) || ArrowTarget() != null;
-
-        static Component ArrowTarget()
-        {
-            var arrow = Ui.Find(Arrow);
-            var target = arrow ? arrowTarget.Get<Component>(arrow) : null;
-            return Ui.Visible(target) ? target : null;
-        }
-
-        /// <summary>
-        /// 走一步引导：点箭头指的位置，或点掉一句提示。没有引导就什么也不做。
-        /// 会推进教程，只给明确要推进度的任务用，日常任务遇到引导应该停下。
-        /// </summary>
-        public static IEnumerator Step()
-        {
-            var talk = Ui.Find(Talk);
-            if (talk)
-            {
-                var area = talkArea.Get<Component>(talk);
-                string Text() => Peek.Get<string>(talkText.Get(talk), "text");
-                var before = Text();
-                yield return Ui.Tap("看提示", () => area, () => area, () => !talk || Text() != before);
-                yield break;
-            }
-            var target = ArrowTarget();
-            if (!target) yield break;
-            // 箭头分两种：一种自己挡在上面，一种只指位置、点击会落到下面的按钮上。所以按位置点，不要求点中箭头
-            var root = target.transform.root;
-            yield return Ui.Tap("跟着箭头点", () => target, () => root, () => !target || !Ui.Visible(target));
         }
     }
 }

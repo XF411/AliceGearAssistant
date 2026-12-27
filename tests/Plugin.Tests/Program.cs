@@ -183,21 +183,6 @@ namespace AliceGearAssistant.Tests
 
         // ───── 运行器 ─────
 
-        sealed class Fake : DailyTask
-        {
-            readonly string id;
-            readonly Func<TaskContext, IEnumerator> body;
-            public bool Home, Required;
-            public Fake(string id, Func<TaskContext, IEnumerator> body) { this.id = id; this.body = body; }
-            public override string Id => id;
-            public override string Name => "测试" + id;
-            public override string Desc => "";
-            public override bool StartsAtHome => Home;
-            public override bool StopsRoundOnFailure => Required;
-            public override float TimeoutSeconds => 10;
-            public override IEnumerator Run(TaskContext ctx) => body(ctx);
-        }
-
         static IEnumerator Good(TaskContext c) { c.Step("做"); yield return null; c.Finish(Outcome.Done, "好"); }
         static IEnumerator Silent(TaskContext c) { yield return null; }
         static IEnumerator Boom(TaskContext c) { c.Step("炸"); yield return null; throw new InvalidOperationException("坏了"); }
@@ -344,10 +329,11 @@ namespace AliceGearAssistant.Tests
             Check("手动辅助允许活动和调查", ManualCombat.Allowed(120, false, false) && ManualCombat.Allowed(140, false, false));
             Check("手动辅助拒绝联机和指挥官", !ManualCombat.Allowed(230, false, false)
                 && !ManualCombat.Allowed(120, true, false) && !ManualCombat.Allowed(140, false, true));
-            var levels = new[] { new Weekday { Level = 4 }, new Weekday { Level = 3, Status = 3 },
-                new Weekday { Level = 2, Status = 2 }, new Weekday { Level = 1, Status = 1 } };
-            Check("活动只打没过的不同难度", Weekday.Plan(levels, 5).Select(x => x.Level).SequenceEqual(new[] { 1, 4 }));
-            Check("每日票不足只能打余量", Weekday.Plan(levels, 1).Single().Level == 1 && Weekday.Plan(levels, 0).Count == 0);
+            var legacy = new AutoBattleTask();
+            var legacyCtx = new TaskContext(legacy, new Round(), new Dictionary<string, object> { ["stage"] = "1-1" });
+            var refused = Throws<TaskEnd>(() => legacy.Run(legacyCtx).MoveNext());
+            Check("旧版指定主线参数在访问游戏前即停止", refused?.Outcome == Outcome.Blocked && refused.Message.Contains("stage"));
+            WeekdayPlanTests.Run(Check);
             Check("关卡武器优先于每日武器", Weekday.BestParty(parties, new List<DailyMission> { rifle }, 2, 2, true) == 0);
             Check("关掉换队或无匹配不能误出击", Weekday.BestParty(parties, new List<DailyMission>(), 2, 2, false) == -1
                 && Weekday.BestParty(parties, new List<DailyMission>(), 2, 3, true) == -1);
@@ -465,14 +451,11 @@ namespace AliceGearAssistant.Tests
             server.Stop();
         }
 
-        class SampleBase { int hidden = 7; public int Hidden() => hidden; }
-        sealed class Sample : SampleBase { public string Text => "字"; public static int Count = 3; public bool Is(string s) => s == Text; }
-
         static void ReflectionTests()
         {
             GameAssembly.Assembly = typeof(Program).Assembly;
             var g = new ApiGroup("样例");
-            var t = g.Type("AliceGearAssistant.Tests.Program+Sample");
+            var t = g.Type("AliceGearAssistant.Tests.Sample");
             var hidden = t.Member("hidden");
             Check("基类私有字段、属性、静态、方法", hidden.Get<int>(new Sample()) == 7 && t.Member("Text").Get<string>(new Sample()) == "字"
                 && t.Member("Count").Get<int>() == 3 && t.Method("Is", typeof(string)).Call<bool>(new Sample(), "字") && g.Ok);
@@ -480,7 +463,7 @@ namespace AliceGearAssistant.Tests
             Check("对象没了取数字要报错", Throws<TaskEnd>(() => hidden.Get<int>(null))?.Outcome == Outcome.Failed);
             var lost = t.Member("nope");
             g.Type("Nope.Nope").Member("x");
-            Check("缺的都列出来", !g.Ok && g.Missing == "AliceGearAssistant.Tests.Program+Sample.nope、Nope.Nope");
+            Check("缺的都列出来", !g.Ok && g.Missing == "AliceGearAssistant.Tests.Sample.nope、Nope.Nope");
             Check("用到缺的成员算要人处理", Throws<TaskEnd>(() => lost.Get(new Sample()))?.Outcome == Outcome.Blocked);
         }
 
@@ -525,6 +508,15 @@ namespace AliceGearAssistant.Tests
                 ("Common.BeginnerWin.MissionTab+MissionRewardStatus", "Achive", 1), ("Common.MissionWin.MissionTab+MissionRewardStatus", "Achive", 1),
                 ("Common.MissionWin.MissionTab+MissionRewardStatus", "Recieved", 2), ("Pages.Frame.QuestTop.SelectAutoBattleWin.SelSecPage.Holder.ElemInfo+PlayStatus", "Clear", 2),
                 ("Pages.Frame.QuestTop.SelectAutoBattleWin.SelSecPage.Holder.ElemInfo+PlayStatus", "Complete", 3), ("Auto_Battle_TicketTableAccessor+TicketType", "Daily", 1),
+                ("Auto_Battle_TicketTableAccessor+TicketType", "LimitedTime", 2), ("Auto_Battle_TicketTableAccessor+TicketType", "Constant", 3),
+                ("AutoBattle.QuestStatus", "Invalid", 0), ("AutoBattle.QuestStatus", "Always", 1),
+                ("AutoBattle.QuestStatus", "NeedClear", 2), ("AutoBattle.QuestStatus", "NeedPlay", 3),
+                ("Pages.Frame.QuestTop.SubPages.EventSecList.Holder.ElemInfo+SectionType", "Battle", 0),
+                ("Pages.Frame.QuestTop.SubPages.EventSecList.Holder.ElemInfo+PlayStatus", "New", 0),
+                ("Pages.Frame.QuestTop.SubPages.EventSecList.Holder.ElemInfo+PlayStatus", "Played", 1),
+                ("Pages.Frame.QuestTop.SubPages.EventSecList.Holder.ElemInfo+PlayStatus", "Clear", 2),
+                ("Pages.Frame.QuestTop.SubPages.EventSecList.Holder.ElemInfo+PlayStatus", "Complete", 3),
+                ("Pages.Frame.QuestTop.SubPages.EventSecList.Holder.ElemInfo+PlayStatus", "PriorNotice", 4),
                 ("Pages.Frame.QuestTop.SubPages.StoryTop.Holder.ElemInfo+PlayStatus", "Clear", 2), ("Pages.Frame.QuestTop.SubPages.FestaChapList.Holder.ElemInfoBase+PlayStatus", "Clear", 2),
                 ("Pages.Frame.QuestTop.SubPages.StorySecList.Holder.ElemInfo+PlayStatus", "Clear", 2), ("Pages.Frame.QuestTop.SubPages.StorySecList.Holder.ElemInfo+PlayStatus", "Complete", 3),
                 ("Pages.Frame.QuestTop.SubPages.StorySecList.Holder.ElemInfo+SectionType", "Battle", 0), ("Pages.Frame.QuestTop.SubPages.StorySecList.Holder.ElemInfo+SectionType", "Scenario", 1),

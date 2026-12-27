@@ -1,8 +1,8 @@
-﻿# 打出发给别人的压缩包：powershell -ExecutionPolicy Bypass -File release\build.ps1 0.1.0-beta.1
+﻿# 打出发给别人的压缩包：powershell -ExecutionPolicy Bypass -File release\build.ps1 0.1.0-beta.3
 # 要有装好 BepInEx 的游戏（编译插件要引用里面的程序集）。BepInEx 的官方压缩包会自动下载并核对校验值。
 param([Parameter(Mandatory = $true)][string]$Version)
 $ErrorActionPreference = 'Stop'
-if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { throw '版本号要写成 0.1.0 或 0.1.0-beta.1' }
+if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { throw '版本号要写成 0.1.0 或 0.1.0-beta.3' }
 $root = Split-Path $PSScriptRoot
 dotnet.exe build "$root\src\Launcher" -c Release --nologo -v q --no-incremental "-p:Version=$Version"
 if ($LASTEXITCODE -ne 0) { throw '编译失败' }
