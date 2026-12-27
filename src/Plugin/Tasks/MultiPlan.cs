@@ -5,11 +5,12 @@ namespace AliceGearAssistant
 {
     /// <summary>
     /// 单人联机打哪一档、还打几把、什么时候停。只记数，不碰游戏。
-    /// 先从最高档打，输了就降一档，不再往上试。打输的算不算次数由服务器定，所以这里先按算的数，打完一批再对任务页。
+    /// 先从最高档打，输了就降一档，不再往上试；最低档输了接着打最低档。
+    /// 实测输的也算次数（1.109.1，四把全输，任务页涨了 4 次）。万一哪天不算了，打完一批对任务页时会发现，再按剩下的打。
     /// </summary>
     public sealed class MultiPlan
     {
-        /// <summary>每日只要 5 次，四档各输一把也够用。到了还没够，就是哪里不对，不能一直打下去。</summary>
+        /// <summary>每日只要 5 次。打了这么多把还没够，就是哪里不对，不能一直打下去。</summary>
         public const int MaxFights = 10;
 
         List<int> levels = new List<int>();
@@ -43,15 +44,11 @@ namespace AliceGearAssistant
             Fought++;
             batch++;
             Need--;
-            if (won) batchWon++;
-            else
-            {
-                Lost++;
-                below = Level;
-                if (levels.Min() == Level) Stop = $"最低一档（推荐等级 {Level}）也打输了，请加强角色和装备后再试";
-            }
-            if (Stop == null && Need > 0 && Fought >= MaxFights) Stop = TooMany;
-            return won && More;
+            if (won) batchWon++; else Lost++;
+            var lower = !won && levels.Min() < Level;
+            if (lower) below = Level;
+            if (Need > 0 && Fought >= MaxFights) Stop = TooMany;
+            return More && !lower;
         }
 
         /// <summary>打完一批，用任务页上还差的次数核对。newDay 是打的途中过了日本时间零点。返回 true 就是够了；否则接着打剩下的，不能再打时 Stop 里有原因。</summary>
@@ -61,7 +58,7 @@ namespace AliceGearAssistant
             var gained = before - left;
             if (newDay) Stop = "打的途中过了日本时间零点，任务页上已经是新的一天，前一天的次数没法核对。请重新开始日常";
             else if (gained < 0 || gained > batch) Stop = $"打了 {batch} 把，任务页却从还差 {before} 次变成还差 {left} 次，可能跨过了刷新时间，请重新开始日常";
-            // 整批都输、又没涨，说明输的不算次数，那就按降档接着打；有赢的还不涨才是真有问题
+            // 整批都输、又没涨，说明输的不算次数了，那就接着打；有赢的还不涨才是真有问题
             else if (gained == 0 && batchWon > 0) Stop = $"打了 {batch} 把，赢了 {batchWon} 把，任务页的次数一点没增加";
             else if (Stop == null && Fought >= MaxFights) Stop = TooMany;
             before = Need = left;

@@ -57,11 +57,13 @@ namespace AliceGearAssistant.Tests
             check("联机：输的不算次数，核对后按剩下的再打", Join(fights) == "0,55,0,40,0,20,20,20,0,20,20" && left == 0 && plan.Fought == 7);
 
             (fights, plan, left) = Play(5, week, _ => false);
-            check("联机：最低档也输就停，写明原因", Join(fights) == "0,55,0,40,0,20,0,10" && plan.Stop.Contains("最低一档") && left == 1);
+            check("联机：一直输也打满五把，最低档输了留在原房间接着打", Join(fights) == "0,55,0,40,0,20,0,10,10" && plan.Stop == null && left == 0 && plan.Lost == 5);
             (fights, plan, left) = Play(4, week, _ => false);
-            check("联机：最低档虽然输了，但次数够了就算完成", left == 0 && fights.Count(f => f > 0) == 4);
-            (fights, plan, _) = Play(5, new[] { 10 }, _ => false);
-            check("联机：只有一档时输一把就停", Join(fights) == "0,10" && plan.Stop != null);
+            check("联机：只差 4 次时四档各输一把就够了", left == 0 && Join(fights) == "0,55,0,40,0,20,0,10");
+            (fights, plan, left) = Play(5, new[] { 10 }, _ => false);
+            check("联机：只有一档时输了接着打", Join(fights) == "0,10,10,10,10,10" && left == 0 && plan.Stop == null);
+            (fights, plan, left) = Play(5, week, _ => false, countLoss: false);
+            check("联机：全输又都不算次数，打满 10 把就停，写明原因", fights.Count(f => f > 0) == MultiPlan.MaxFights && left == 5 && plan.Stop.Contains("10 把"));
 
             (fights, plan, left) = Play(5, week, _ => true, stuck: true);
             check("联机：赢了次数却一点没涨就停", fights.Count(f => f > 0) == 5 && left == 5 && plan.Stop.Contains("一点没增加"));

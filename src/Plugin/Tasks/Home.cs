@@ -166,7 +166,7 @@ namespace AliceGearAssistant
                 yield return Ui.Click("回主页", () => button, () => !button || Current);
                 yield break;
             }
-            if (waited > 30) throw TaskEnd.Blocked("停在 " + GameState.PageName + "，找不到能点的回主页按钮，请手动回主页");
+            if (waited > 30) throw TaskEnd.Blocked(GameState.PageName.Contains(".BattleRoom.") ? "还在联机房间里，请先解散或离开房间" : "停在 " + GameState.PageName + "，找不到能点的回主页按钮，请手动回主页");
         }
     }
 }

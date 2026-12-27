@@ -144,7 +144,7 @@ namespace AliceGearAssistant
                         yield return Fight(ctx, plan.Fought + 1, x => won = x);
                         Check(room);
                         again = plan.Record(won);
-                        ctx.Info($"第 {plan.Fought} 把{(won ? "赢了" : "输了")}" + (won || !plan.More ? "" : "，下一把降一档"));
+                        ctx.Info($"第 {plan.Fought} 把{(won ? "赢了" : "输了")}" + (again || !plan.More ? "" : "，下一把降一档"));
                     } while (again);
                     yield return Dissolve(ctx, room);
                     room = 0;
