@@ -18,6 +18,7 @@ HISTORY = {
     "AliceGearAssistant-0.1.0-beta.3.zip": "2b706bfa1c03e5097b7579ab2093490ca074db871beddcf68ea646a0528f18a1",
     # 首轮仅本地送审的真实包，未发布。也必须验证其恢复清单迁移。
     "AliceGearAssistant-0.1.0-beta.4.zip": "659131764afb1f78cefb6f2c1c3cd43c054da644ad211956a850aa173a106a78",
+    "AliceGearAssistant-0.1.0-beta.5.zip": "f352c92a57e88fbe71f44ae2fe34c613d6e2ea7a106c781b108df878e2531292",
     "AliceGear-zhCN-0.1.0-beta.1.zip": "9c9397b387d98388d8fffb3e5e445ddb0ce570036acf84e06dd6e83526898c55",
     "AliceGear-zhCN-0.1.0-beta.2.zip": "266046a24a3ff26b4d5cf42de12c3a3f42e57fb6b0a285bdaf3e2f94ff8ada13",
 }
@@ -73,6 +74,15 @@ def validate_history(hist, version, previous=None):
             require(i and ordered[i-1] == current[:-1] + (current[-1]-1,), "缺少紧邻上一版或中间的历史包")
     if ordered[-1][-2] != 0 or ordered[-1][-1] == 1:
         require(previous == versions[-1], "正式版、rc 或首个 beta 必须显式指定上一版助手")
+
+
+def released_versions(history, explicit=None):
+    # 内部送审而未发布的真实 ZIP 仍做逐包升级，不挤掉玩家实际拿到的正式前版。
+    local = {"A0.1.0-beta.4", "A0.1.0-beta.5"}
+    published = [k for k in history if k not in local]
+    latest = "A"+explicit if explicit else published[-1]
+    require(latest in published, "缺少指定的实际上一发行版，或误用了内部候选")
+    return list(dict.fromkeys(["A0.1.0-beta.3", latest]))
 
 
 def routes(zh, last, keys):
@@ -151,6 +161,8 @@ class Matrix:
         self.hist = [k for k in self.apps if k.startswith("A")]
 
         validate_history(self.hist, self.current, getattr(args, "previous", None))
+        self.released = released_versions(self.hist, getattr(args, "released", None))
+        self.write("coexist-history", self.released)
         if args.zh_candidate:
             require(all(digest(self.apps[self.zh]) != digest(self.apps[k]) for k in self.apps if k.startswith("Z") and k != self.zh), "汉化候选和上一版是同一 EXE")
         self.packages = {k: {"source": src.name, "sha256": digest(src), "exe": digest(self.apps[k])}
@@ -369,13 +381,17 @@ class Matrix:
         require(len(set(self.hashes.values())) == len(self.hashes), "历史包未使用不同的真实插件")
 
     def coexist(self):
-        old, z1, z2 = "A0.1.0-beta.3", "Z0.1.0-beta.1", self.zh
+        for old in self.released:
+            self.coexist_version(old)
+
+    def coexist_version(self, old):
+        z1, z2 = "Z0.1.0-beta.1", self.zh
         # 原始问题必须连续卸载，不在两次卸载间重装，否则会掩盖 Z1 没有移交清单的缺陷。
-        self.fresh("Z1 → A3 → 候选助手 → 先卸 Z1 → 再卸候选助手")
+        self.fresh(f"Z1 → {old} → 候选助手 → 先卸 Z1 → 再卸候选助手")
         self.run(z1)
         old_pack = (self.g / Z / "zh.pack").read_bytes()
         owned = read(self.g / Z / "installed.json")["Loader"]
-        self.run("A0.1.0-beta.3")
+        self.run(old)
         self.run("new")
         require(len(owned) == 22 and read(self.g / RECORD)["legacyZhLoader"] == owned, "未记录汉化原归属")
         self.run(z1, "uninstall")
@@ -401,7 +417,8 @@ class Matrix:
                         for key in remove:
                             self.run(key, "check")
                         first, last = remove
-                        if first == "Znew" and last == old and read(self.g / Z / "installed.json").get("Preserve"):
+                        if (first == "Znew" and last == old and "preserve" not in read(self.g / RECORD)
+                                and read(self.g / Z / "installed.json").get("Preserve")):
                             # A3 不理解 preserve，汉化必须先提示更新助手。拒绝必须完全不写盘。
                             reason = self.run(first, "uninstall", 1)
                             require("更新助手" in reason, "拒绝原因与旧助手保护无关")
@@ -548,7 +565,7 @@ class Matrix:
             self.cleared()
 
         if self.zh == "Znew":
-            for initial in (["A0.1.0-beta.3", self.last_zh], [self.last_zh, "A0.1.0-beta.3"]):
+            for initial in (pair for old in self.released for pair in ([old, self.last_zh], [self.last_zh, old])):
                 for updates in (["new", self.zh], [self.zh, "new"]):
                     for remove in (["new", self.zh], [self.zh, "new"]):
                         self.fresh(f"旧版配置与缓存 初装 {initial} 更新 {updates} 卸载 {remove}")
@@ -606,7 +623,7 @@ class Matrix:
             self.run(zh, "check")
 
         for zh in dict.fromkeys(("Z0.1.0-beta.1", "Z0.1.0-beta.2", self.zh)):
-            for route in (["new"], ["A0.1.0-beta.3", "new"]):
+            for route in (["new"], *[[old, "new"] for old in self.released]):
                 setup(zh, route, f"助手 {route} 先卸，交接四份原件")
                 with (self.g / files[-1]).open("rb"):
                     self.run("new", "uninstall", 4)
@@ -908,6 +925,154 @@ class Matrix:
         self.run("new","uninstall")
         self.cleared()
 
+    def combined_failures(self):
+        files = [Path("BepInEx") / name for name in ("config/BepInEx.cfg", "LogOutput.log",
+                 "cache/chainloader_typeloader.dat", "cache/harmony_interop_cache.dat")]
+        for bad in (RECORD,MIRROR):
+            self.fresh(f"{bad.name} 中 preserve 是空数组，保留另一侧四份原件")
+            for f in files:
+                put(self.g/f, "玩家原件 "+str(f))
+            self.original=tree(self.g)
+            self.run("new")
+            doc=read(self.g/bad)
+            doc["preserve"]=[]
+            put(self.g/bad,json.dumps(doc))
+            self.run("new","uninstall")
+            self.cleared()
+
+        self.fresh("恢复待提交事务时先检测 BepInEx 6、32 位和其他工具，拒绝不动现场")
+        self.run("new")
+        expected=tree(self.g)
+        plan=[]
+        for path in (RECORD,MIRROR,DLL):
+            f=self.g/path
+            plan.append(f"{path}|{digest(f).upper()}|{digest(f).upper()}")
+            put(Path(str(f)+".zhcn-new"),f.read_bytes())
+        (self.g/RECORD).rename(Path(str(self.g/RECORD)+".zhcn-old"))
+        put(self.g/JOURNAL,"\r\n".join(plan)+"\r\n")
+        with zipfile.ZipFile(self.old_loaders["x86"]) as z:
+            x86=z.read("winhttp.dll")
+        for path,data in ((CORE.with_name("BepInEx.Core.dll"),"6"),(PROXY,x86),(INI,"[General]\ntarget_assembly=Other.dll")):
+            f=self.g/path
+            old=f.read_bytes() if f.exists() else None
+            put(f,data)
+            for action in ("install","uninstall"):
+                self.run("new",action,4)
+            if old is None:
+                f.unlink()
+            else:
+                put(f,old)
+        self.run("new")
+        require(tree(self.g)==expected,"排除冲突后无法恢复未完成事务")
+        self.run("new","uninstall")
+        self.cleared()
+
+    def original_hashes(self):
+        files = [Path("BepInEx") / name for name in ("config/BepInEx.cfg", "LogOutput.log",
+                 "cache/chainloader_typeloader.dat", "cache/harmony_interop_cache.dat")]
+        cfg = "[General]\nenabled=false\ntarget_assembly=BepInEx\\core\\BepInEx.Preloader.dll\n# 先前原件\n"
+
+        def proof(expected):
+            main = read(self.g / RECORD)
+            require(digest(self.g / RECORD) == digest(self.g / MIRROR), "两份指纹不同步")
+            names = main["backup"] + main.get("legacyZhBackup", [])
+            for f,h in expected.items():
+                require(str(f) in names and main["originalHashes"][str(f)] == h.upper(), f"没有在首次接管时绑定 {f}")
+
+        def corrupt(f, both=True):
+            p = Path(str(self.g / f) + ".zhcn-backup")
+            original = p.read_bytes()
+            for bad in (b"", bytes([original[0]^1])+original[1:], None):
+                if bad is None:
+                    p.unlink()
+                else:
+                    put(p, bad)
+                self.run("new", "uninstall", 4)
+                if both:
+                    self.run("new", "install", 4)
+                put(p, original)
+
+        for zh in ("Z0.1.0-beta.1", "Z0.1.0-beta.2"):
+            self.fresh(zh+" 四件旧备份首次绑定，先交接再回收，截断、等长损坏、丢失与重试")
+            for f in files:
+                put(self.g / f, "玩家非空原件 "+str(f))
+            before = tree(self.g)
+            self.run(zh)
+            self.run("new")
+            self.run("new","uninstall")
+            p = Path(str(self.g / files[0])+".zhcn-backup")
+            raw = p.read_bytes()
+            put(p,b"")
+            self.run("new","install",4)
+            put(p,raw)
+            self.run("new")
+            proof({f:before[f] for f in files})
+            corrupt(files[-1],False)
+            self.run(zh,"uninstall")
+            corrupt(files[0])
+            # 两份记录任一份有原件指纹都必须有效。伪造主记录摘要不能取代副本。
+            saved = (self.g / RECORD).read_bytes()
+            doc = read(self.g / RECORD)
+            put(p,b"")
+            doc["originalHashes"][str(files[0])] = digest(p).upper()
+            put(self.g / RECORD,json.dumps(doc))
+            self.run("new","uninstall",4)
+            put(self.g / RECORD,saved)
+            (self.g / RECORD).unlink()
+            self.run("new","uninstall",4)
+            put(p,raw)
+            self.run("new","uninstall")
+            require(tree(self.g)==before, "四件原件或既有目录受损")
+
+        for owner in dict.fromkeys(("A0.1.0-beta.3","Z0.1.0-beta.1","Z0.1.0-beta.2",self.zh)):
+            self.fresh(owner+" 已备份禁用配置，升级及移交全程校验")
+            put(self.g / INI,cfg)
+            before = tree(self.g)
+            self.run(owner)
+            if owner != "Znew":
+                original = self.g/"doorstop_config.ini.zhcn-backup"
+                contents = original.read_bytes()
+                put(original,b"?"*len(contents))
+                self.run("new","install",4)
+                put(original,contents)
+            self.run("new")
+            proof({INI:before[INI]})
+            corrupt(INI,False)
+            if owner.startswith("Z"):
+                self.run(owner,"uninstall")
+            corrupt(INI)
+            self.run("new")
+            proof({INI:before[INI]})
+            self.run("new","uninstall")
+            if LOG not in before and verified_legacy_log(self.created_log) and (self.g / LOG).is_file():
+                self.original=before
+                self.cleared()
+            else:
+                require(tree(self.g)==before, "禁用配置没有复原")
+
+        self.fresh("助手移交禁用配置前复查原件，交接后按双方能力回读")
+        put(self.g / INI,cfg)
+        before=tree(self.g)
+        self.run("new")
+        self.run(self.zh)
+        corrupt(INI,False)
+        self.run("new","uninstall")
+        owner=read(self.g / Z / "installed.json")
+        require(str(INI) in owner["Backup"], "未接收配置备份")
+        if self.zh=="Znew":
+            require(owner["Originals"][str(INI)]==before[INI].upper(), "交接时没有传递原始指纹")
+            p=self.g/"doorstop_config.ini.zhcn-backup"
+            raw=p.read_bytes()
+            for bad in (b"", bytes([raw[0]^1])+raw[1:], None):
+                if bad is None:
+                    p.unlink()
+                else:
+                    put(p,bad)
+                self.run(self.zh,"uninstall",1)
+                put(p,raw)
+        self.run(self.zh,"uninstall")
+        require(tree(self.g)==before,"交接后原件还原失败")
+
     def integrity(self):
         for zh_owned in (False, True):
             self.fresh(f"无主旧后缀不能覆写或删除，汉化持有引导 {zh_owned}")
@@ -1206,6 +1371,7 @@ class Matrix:
         put(self.g / path, "加载时生成的文件")
         put(self.g / (path + ".zhcn-backup"), "原配置")
         before[Path(path)] = hashlib.sha256("原配置".encode()).hexdigest()
+        doc["originalHashes"][path] = before[Path(path)].upper()
         put(self.g / RECORD, json.dumps(doc))
         self.run("new", "uninstall")
         require(tree(self.g) == before, "重复备份没有还原")
@@ -1272,6 +1438,7 @@ def main():
     parser.add_argument("--zh-candidate", type=Path)
     parser.add_argument("--extra", type=Path)
     parser.add_argument("--previous")
+    parser.add_argument("--released")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
     require(os.name == "nt", "安装器验收需要 Windows")
@@ -1286,6 +1453,8 @@ def main():
         matrix.integrity()
         matrix.review()
         matrix.concurrency()
+        matrix.original_hashes()
+        matrix.combined_failures()
         matrix.finish()
         matrix.write("result", dict(groups=matrix.scenarios, commands=matrix.count, refusalsUnchanged=matrix.refusals, dlls=matrix.components))
         print(f"通过 {matrix.scenarios} 组，真实安装器命令 {matrix.count} 次")

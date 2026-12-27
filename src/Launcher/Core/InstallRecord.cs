@@ -18,6 +18,7 @@ namespace AliceGearAssistant.Launcher
         public List<string> Backup { get; }
         public bool PreviousDll { get; set; }
         public bool CreatedLog { get; set; }
+        public bool Restoring { get => data.Flag("restoring"); set { if (value) data["restoring"] = true; else data.Remove("restoring"); } }
         public string AssistantLogStamp { get => data.Text("assistantLogStamp"); set => data["assistantLogStamp"] = value; }
         public string PreviousHash { get; set; }
         public Dictionary<string, string> OriginalHashes { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

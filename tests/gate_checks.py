@@ -26,6 +26,14 @@ class Gates(unittest.TestCase):
             with self.subTest(target=target), self.assertRaises(RuntimeError):
                 u.validate_history(hist, target, previous)
 
+    def test_actual_releases(self):
+        versions = [f"A0.1.0-beta.{i}" for i in range(1, 7)]
+        self.assertEqual(u.released_versions(versions[:-1]), [versions[2]])
+        self.assertEqual(u.released_versions(versions), [versions[2],versions[-1]])
+        self.assertEqual(u.released_versions(versions, "0.1.0-beta.3"), [versions[2]])
+        for invalid in ("0.1.0-beta.4", "0.1.0-beta.7"):
+            self.assertRaises(RuntimeError,u.released_versions,versions,invalid)
+
     def test_zh_routes(self):
         keys = ["Z0.1.0-beta.1", "Z0.1.0-beta.2", "Znew", "new"]
         pairs = u.routes("Znew", keys[1], keys)

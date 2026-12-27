@@ -77,7 +77,7 @@ def seal(a):
         sources["archives/"+name] = p
     for name, p in sources.items():
         copy(p, directory/"inputs"/name)
-    data = dict(version=a.version, previous=a.previous, files={n:sha(p) for n,p in sources.items()})
+    data = dict(version=a.version, previous=a.previous, released=a.released, files={n:sha(p) for n,p in sources.items()})
     manifest = directory/"manifest.json"
     manifest.write_text(json.dumps(data,indent=2,sort_keys=True), encoding="utf8")
     script = directory/"frozen.py"
@@ -122,6 +122,8 @@ def verify(a):
             require(all(exe_hash(p) != exe_hash(zh) for p in (work/"archives").glob("AliceGear-zhCN-*.zip")),
                     "汉化候选不能使用历史 EXE")
             args.extend(["--zh-candidate",zh])
+        if data["released"]:
+            args.extend(["--released",data["released"]])
         if data["previous"]:
             args.extend(["--previous",data["previous"]])
         if (work/"extra.json").exists():
@@ -146,7 +148,7 @@ def main():
     parser = argparse.ArgumentParser()
     for arg in ("seal","runner","history","zh-history","candidate","extra","zh-candidate","evidence"):
         parser.add_argument("--"+arg,type=Path)
-    for arg in ("version","previous","hash","sha256"):
+    for arg in ("version","previous","released","hash","sha256"):
         parser.add_argument("--"+arg)
     parser.add_argument("--history-only",action="store_true")
     parser.add_argument("--verify-only",action="store_true")

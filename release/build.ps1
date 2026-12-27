@@ -7,6 +7,7 @@ param(
     [string]$ZhCandidate,
     [string]$ZhSha256,
     [string]$PreviousVersion,
+    [string]$PublishedVersion,
     [string]$OutputDir = "$PSScriptRoot\..\dist",
     [string]$ExtraHistory
 )
@@ -51,6 +52,7 @@ $testArgs = @("-I", "-B", "-S", "-X", "utf8", "$root\release\frozen.py", "--seal
               "--candidate", $pending, "--version", $Version, "--runner", $runner,
               "--history", $HistoryDir, "--zh-history", $ZhHistoryDir)
 if ($PreviousVersion) { $testArgs += @("--previous", $PreviousVersion) }
+if ($PublishedVersion) { $testArgs += @("--released", $PublishedVersion) }
 if ($ExtraHistory) { $testArgs += @("--extra", $ExtraHistory) }
 $evidence = Join-Path $OutputDir ("验收记录-" + $Version + "-" + [Guid]::NewGuid().ToString("N"))
 "本次离线验收证据保存在 $evidence"
