@@ -36,7 +36,7 @@ work = apps = None
 
 
 def case(name, *tags):
-    """登记一个用例。tags 是它对应的复审条目，比如 八-1 指 beta.8 那份报告的第 1 条。"""
+    """登记一个用例。tags 是用例分类，带数字的是当初发现问题时的编号。"""
     def add(f):
         assert name not in CASES, name
         CASES[name] = f
@@ -1307,7 +1307,7 @@ def _():
         g.run("N", "uninstall"), g.done(), g.back(INI)
 
 
-# ── 第二轮：两位没参与制作的人实测后提出的。甲、乙是两份意见，数字是条目 ──
+# ── 第二批：归属判断和中断恢复 ──
 def owned(g, *without):
     """玩家自己装的官方 5.4.23.6，和随包的一模一样；还有一个停用的插件。"""
     g.bepinex("new", *without), g.own("BepInEx/plugins/Mine/mine.dll.disabled", "停用的插件")

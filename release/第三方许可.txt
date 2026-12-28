@@ -12,4 +12,4 @@ UnityDoorstop 4.6.0    LGPL-2.1   https://github.com/NeighTools/UnityDoorstop/tr
 资源圆体 1.910         OFL 1.1    https://github.com/CyanoHao/Resource-Han-Rounded
                                   界面字体 AGA Launcher Rounded 是裁剪过的修改版，同样按 OFL 1.1 分发
 
-各自的许可证原文附在后面。
+各自的许可证原文附在后面。在源码仓库里看时，原文和 UnityDoorstop 源码包在 release/licenses，字体许可在 src/Launcher/Fonts/OFL.txt。

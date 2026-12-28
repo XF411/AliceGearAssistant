@@ -106,7 +106,7 @@ def routes(zh, last, keys):
 
 
 def verified_legacy_log(origin):
-    # 6502454 留存的 24 例全部来自这份原版 A3。新增历史包和两个候选都不继承此例外。
+    # 早期留存的 24 例全部来自这份原版 A3。新增历史包和两个候选都不继承此例外。
     return (origin and origin["createdBy"] == "A0.1.0-beta.3"
             and origin["zip"] == HISTORY["AliceGearAssistant-0.1.0-beta.3.zip"]
             and origin["exe"] == "430f393aa851991a9168f7bef8b6c55075f3b0ce66e9b3f00d1b31ed0822a355"
