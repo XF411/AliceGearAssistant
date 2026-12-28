@@ -92,6 +92,14 @@ def pe(machine, extra=b""):
     return bytes(b) + extra
 
 
+def junction(path):
+    # 不跟随联接。Python 3.10 还没有 os.path.isjunction。
+    try:
+        return os.lstat(path).st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    except FileNotFoundError:
+        return False
+
+
 class Game:
     count = itertools.count()
     plugin = None      # 这次要测的插件的哈希
@@ -132,7 +140,8 @@ class Game:
     def tree(self):
         root = "\\\\?\\" + str(self.g)      # 前缀让长路径也走得通
         out = {}
-        for d, _, fs in os.walk(root):
+        for d, dirs, fs in os.walk(root):
+            dirs[:] = [n for n in dirs if not junction(os.path.join(d, n))]
             for f in fs:
                 p = os.path.join(d, f)
                 for i in range(50):
@@ -919,10 +928,56 @@ def _():
         need(not g.has(PROXY) and not g.has("changelog.txt") and not g.has(".doorstop_version"), "根目录没清干净")
 
 
+def notice_groups(g, line, text, before, after, shown):
+    """按整夹或同一层列出的数量读回每个位置。归组不能掩盖目录外文件或原件被换掉。"""
+    history = re.fullmatch(r"原来的运行记录（(\d+) 份）另存到了 (.+)", line)
+    regular = re.fullmatch(r"(?:原来的 (.+) 另存到了 |保留了现在的 )?(.+)（(\d+) 个文件）", line)
+    if not history and not regular:
+        return False
+    if history:
+        count, path, source = int(history[1]), Path(history[2]), A+"runtime/results"
+    else:
+        count, path = int(regular[3]), Path(regular[2])
+        source = regular[1].replace("\\", "/") if regular[1] else None
+        need(count > 5, "五件以内必须逐一提示 " + line)
+    need(path.is_absolute() and path.is_relative_to(g.g) and ".." not in path.parts, "提示的文件夹不在游戏目录 " + line)
+    folder = path.relative_to(g.g).as_posix()
+    need(path.is_dir() and not junction(path), "提示的文件夹不存在或是联接 " + line)
+    if source:
+        need(folder.startswith(KEPT+"/") and folder.split("/", 2)[-1] == source
+             and not source.startswith(KEPT+"/"), "另存文件夹没有保留原相对路径 " + line)
+    matched = []
+    for name, h in after.items():
+        if not name.startswith(folder+"/"):
+            continue
+        leaf = name[len(folder)+1:]
+        if not history and "/" in leaf:
+            continue
+        old = source + "/" + leaf if source else name
+        separate = old in (CORE, DLL, INI, PROXY, PRELOAD, Z+"AliceGearZhCN.dll") or ".zhcn-backup" in old.lower()
+        if not history and (separate or name == A+"runtime/resident.json" or any(
+                s.endswith(" " + str(g.g / name)) for s in text.splitlines())):
+            continue
+        if source and name in before:
+            need(before[name] == h, "目录合并覆盖旧副本 " + name)
+            continue
+        need(name not in shown and sha(g.read(name)) == h, "合并清单有重复或内容不同 " + name)
+        if source:
+            need(before.get(old) == h or before.get(old+".zhcn-backup") == h, "合并清单丢失原件来源 " + name)
+        if history:
+            need(old not in after, "运行记录并未整夹移出 " + name)
+        shown.add(name)
+        matched.append(name)
+    need(count == len(matched) > 0, f"提示数量和原件数量不符 {line} 实有 {len(matched)}")
+    return True
+
+
 def notice_paths(g, text, before, after):
     """逐条读回显示的路径。保留清单按操作后核对，另存、放回或明确说没动的还要能追溯原件。"""
     shown = set()
     for line in text.splitlines():
+        if notice_groups(g, line, text, before, after, shown):
+            continue
         action, _, value = line.partition(" ")
         source = None
         if action == "原来的" and " 另存到了 " in value:
@@ -943,13 +998,17 @@ def notice_paths(g, text, before, after):
         name = path.relative_to(g.g).as_posix()
         need(name not in shown, f"同一文件提示了两次 {line}")
         shown.add(name)
+        if not action and line.startswith("助手已卸载。还有别的插件在用 BepInEx，留着没动：") and junction(path):
+            # 这里列的是别的插件使用的目录联接。单独核对联接和目标内容，不把目录当文件读取。
+            need(name.startswith("BepInEx/plugins/") and name not in after, "提示不是第三方插件联接 " + name)
+            continue
         data = g.read(name)
         need(data is not None and sha(data) == after.get(name), f"提示文件找不到或内容不符 {line}")
         if not action:
             continue
         if source:
             need(name.startswith(KEPT + "/") and name.split("/", 2)[-1] == source and not source.startswith(KEPT + "/")
-                 and name not in before, f"原相对路径不符或盖了原有副本 {line}")
+                 and (name not in before or before[name] == after[name]), f"原相对路径不符或盖了原有副本 {line}")
             originals = (source, source + ".zhcn-backup")
         elif action == "放回了安装前的":
             originals = (name + ".zhcn-backup", name)
@@ -1548,6 +1607,38 @@ def _():
         g.run("N"), g.play(), g.run("A3", "uninstall"), need(g.has(REC + ".recovery"), "没造出现场")
         owned(g), g.run("N") if again else None
         g.run("N", "uninstall"), g.back(), g.done(clean=False)
+
+
+@case("二百份运行记录只报一个文件夹", "edited")
+def _():
+    g = Game()
+    g.run("N")
+    g.play()
+    for i in range(200):
+        g.own(A + f"runtime/results/20261228-{i:03}.json", json.dumps({"round":i}))
+    text = g.run("N", "uninstall")
+    need(len(text.splitlines()) <= 15 and text.count("原来的运行记录（200 份）另存到了 ") == 1
+         and "20261228-000.json" not in text, "运行记录的提示太长或数量不对 " + text[:400])
+    g.done()
+
+
+@case("保留和另存各五件六件", "edited")
+def _():
+    for count in (5, 6):
+        g = Game()
+        g.run("N")
+        for i in range(count):
+            g.own(f"BepInEx/config/plugin{i}.ini", f"配置 {i}")
+            g.own(A + f".aga-{i:032x}.tmp", f"暂存 {i}")
+        g.own("BepInEx/config/原件.zhcn-backup", b"original")
+        text = g.run("N", "uninstall")
+        need(str(g.g / "BepInEx/config/原件.zhcn-backup") in text, "备份不能藏在汇总行")
+        if count == 5:
+            need(all(f"plugin{i}.ini" in text and f".aga-{i:032x}.tmp" in text for i in range(count)), "五件没逐个列出")
+        else:
+            need(text.count("（6 个文件）") == 2 and "plugin0.ini" not in text and ".aga-" not in text,
+                 "六件没有分别按另存、保留汇总 " + text)
+        g.done()
 
 
 @case("运行记录很多", "甲-9", "乙-11")
@@ -2481,8 +2572,10 @@ def _():
         try:
             for act in ("install","check","uninstall"):
                 g.run("N",act)
-                need(link.resolve() == out.resolve() and {p.name:p.read_bytes() for p in out.iterdir()} ==
+                need(junction(link) and link.resolve() == out.resolve() and {p.name:p.read_bytes() for p in out.iterdir()} ==
                      {"AliceGearAssistant.dll":b"MZmine","外部文件":b"outside"}, "越过第三方联接 " + path)
+                need(not any(n.startswith(path + "/") for n in g.tree()), "快照越过了第三方联接")
+            need("留着没动：" + str(link) in g.said[-1], "未说明保留引导的具体原因和联接路径")
             need(not g.has(DLL) and g.has(PROXY) and g.has(CORE), "应卸掉助手，保留供其他插件使用的引导")
         finally:
             need(link.parent.resolve().is_relative_to(work) and link.resolve() == out.resolve(), "联接位置异常")

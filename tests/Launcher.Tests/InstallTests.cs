@@ -50,7 +50,8 @@ namespace AliceGearAssistant.Launcher.Tests
             var kept = Directory.GetFiles(At("AliceGear-保留"), "*", SearchOption.AllDirectories);
             var results = kept.Length == 1 ? Path.GetDirectoryName(kept[0]).Substring(root.Length + 1) : "没有";
             Check("卸完留下设置和日志，运行记录移出插件文件夹", runtime.Skip(2).All(x => File.ReadAllText(At(x)) == "x" && said.Contains(x)) &&
-                !File.Exists(At("winhttp.dll")) && !Directory.Exists(f.PluginDir) && kept.Length == 1 && kept[0].EndsWith(@"runtime\results\1.json") && said.Contains(results), said);
+                !File.Exists(At("winhttp.dll")) && !Directory.Exists(f.PluginDir) && kept.Length == 1 && kept[0].EndsWith(@"runtime\results\1.json")
+                && said.Contains("原来的运行记录（1 份）另存到了 " + At(results)), said);
             Check("没装时再卸也不报错", f.Remove().Contains("没有装助手"));
 
             full = Start();
@@ -111,11 +112,27 @@ namespace AliceGearAssistant.Launcher.Tests
             File.Delete(At("winhttp.dll"));
             File.Delete(At(@"BepInEx\core\MonoMod.Utils.dll"));
             mine = Tree();
+            var config = At("doorstop_config.ini");
+            var backup = config + ".zhcn-backup";
+            var original = File.ReadAllBytes(config);
             f.Install();
-            Check("玩家的坏了就补好", f.Ready);
+            var repaired = File.ReadAllBytes(config);
+            Check("玩家的坏了就补好", f.Ready && f.Loader() == LoaderState.Good && !repaired.SequenceEqual(original));
             f.Install();
-            f.Remove();
-            Check("补过的卸载时放回原样，另存的那份也在", Same(Tree().Where(t => !t.Contains("AliceGear-保留")).ToList(), mine) && Directory.Exists(At("AliceGear-保留")));
+            said = f.Remove();
+            // 预装新核心、旧配置。官方整模板也可能来自玩家另装的同版包，卸载时两份都要留并说清位置。
+            Check("保留当前配置、原件和另存副本并提示路径",
+                File.Exists(config) && File.ReadAllBytes(config).SequenceEqual(repaired)
+                && File.Exists(backup) && File.ReadAllBytes(backup).SequenceEqual(original)
+                && said.Contains("保留了现在的 " + config) && said.Contains("安装前的那份在 " + backup)
+                && Directory.GetFiles(At("AliceGear-保留"), "doorstop_config.ini", SearchOption.AllDirectories)
+                    .Any(path => File.ReadAllBytes(path).SequenceEqual(original)), said);
+            var outside = Path.Combine(work, "保留现用配置.ini");
+            File.Move(config, outside);
+            File.Move(backup, config);
+            Check("按说明放回旧配置后全目录与安装前相同，现件仍在游戏目录外",
+                Same(Tree().Where(t => !t.Contains("AliceGear-保留")).ToList(), mine)
+                && File.ReadAllBytes(outside).SequenceEqual(repaired));
 
             // 和随包一模一样的 BepInEx，没有记录说是工具装的，就是玩家自己的
             Start();

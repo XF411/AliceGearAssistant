@@ -50,6 +50,7 @@ namespace AliceGearAssistant.Launcher
         readonly List<string> back = new List<string>(), notes = new List<string>();
         /// <summary>正在碰的文件，被占用时好说是哪个。</summary>
         string touching;
+        string movedResults;
 
         public Installer(string root)
         {
@@ -490,11 +491,12 @@ namespace AliceGearAssistant.Launcher
                 }
                 // 运行记录可能有几百份，一份份看太慢，整个文件夹改名移走。移不了再一份份来
                 var history = Files(results);
-                if (history.Count > 0 && history.All(f => !f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))) Try(() =>
+                if (history.Count > 0 && history.All(f => !f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && !Separate(f))) Try(() =>
                 {
                     Directory.CreateDirectory(At(keep + "\\" + Runtime));
-                    Directory.Move(At(results), At(keep + "\\" + results));
-                    saved.AddRange(history.Select(f => (f, keep + "\\" + f)));
+                    var target = keep + "\\" + results;
+                    Directory.Move(At(results), At(target));
+                    movedResults = "原来的运行记录（" + history.Count + " 份）另存到了 " + Full(target);
                 });
                 // 记录最后删：中途断了还认得出装过，能再卸一次。放在这个文件夹里的别的插件不碰
                 foreach (var f in new[] { PluginDll, Record + Copy, Runtime + @"\session.json" }.Where(Has)) Take(f);
@@ -506,11 +508,11 @@ namespace AliceGearAssistant.Launcher
                 Sweep(other == null && !theirs);
                 var left = Files("BepInEx").Concat(LoaderFiles.Keys.Where(f => !f.Contains("\\")).SelectMany(f => new[] { f, f + Backup }).Where(Has))
                     .Where(f => !Same(f, Mute) && !In(back, f) && !notes.Any(n => n.EndsWith(Full(f), StringComparison.OrdinalIgnoreCase)))
-                    .Select(Full).ToList();
+                    .ToList();
                 if (Has(Mute)) notes.Add("最小化静音设置留在 " + Full(Mute));
                 said = "助手已卸载" + (other == ZhDll ? "。BepInEx 留给汉化用" : other != null ? "。还有别的插件在用 BepInEx，留着没动：" + Full(other)
                     : covered ? "" : theirs ? "。" + NotMine
-                    : "，它装的 BepInEx 也删掉了" + (left.Count == 0 ? "" : "。以下文件保留在原位：\n" + string.Join("\n", left)));
+                    : "，它装的 BepInEx 也删掉了" + (left.Count == 0 ? "" : "。以下文件保留在原位：\n" + string.Join("\n", FileNotes(left.Select(f => (f, f)), false))));
             });
             return said + Notice;
         }
@@ -693,14 +695,34 @@ namespace AliceGearAssistant.Launcher
             if (Has(path + Backup)) notes.Add((verified ? "安装前的那份在 " : "未能核对的备份在 ") + Full(path + Backup));
         }
 
+        // 启动文件、插件和原件备份必须能直接按提示找到。
+        static bool Separate(string file) => Same(file, Core) || Same(file, Preloader) || Same(file, Proxy)
+            || Same(file, Config) || Same(file, PluginDll) || file.IndexOf(Backup, StringComparison.OrdinalIgnoreCase) >= 0;
+
+        IEnumerable<string> FileNotes(IEnumerable<(string Original, string Path)> files, bool moved)
+        {
+            foreach (var group in files.GroupBy(f => Path.GetDirectoryName(f.Path), StringComparer.OrdinalIgnoreCase))
+            {
+                var ordinary = group.Count(f => !Separate(f.Original));
+                if (ordinary > 5)
+                {
+                    var source = Path.GetDirectoryName(group.First().Original);
+                    yield return (moved ? "原来的 " + source + " 另存到了 " : "") + Full(group.Key) + "（" + ordinary + " 个文件）";
+                }
+                foreach (var file in group)
+                    if (ordinary <= 5 || Separate(file.Original))
+                        yield return (moved ? "原来的 " + file.Original + " 另存到了 " : "") + Full(file.Path);
+            }
+        }
+
         IEnumerable<string> Details()
         {
             foreach (var path in back.Where(Has)) yield return "放回了安装前的 " + Full(path);
             foreach (var note in notes) yield return note;
-            foreach (var (original, copy) in saved)
-                if (Has(copy)) yield return "原来的 " + original + " 另存到了 " + Full(copy);
+            if (movedResults != null) yield return movedResults;
+            foreach (var message in FileNotes(saved.Where(f => Has(f.Copy)).Distinct(), true)) yield return message;
             // 上次可能刚建好目录就被打断了，里面真有文件才提示。
-            if (saved.Count == 0 && Entries(new[] { Kept }).Any(f => !f.Link))
+            if (saved.Count == 0 && movedResults == null && Entries(new[] { Kept }).Any(f => !f.Link))
                 yield return "以前另存过的文件在 " + Full(Kept) + "，确认用不到再删";
         }
 

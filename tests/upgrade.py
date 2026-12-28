@@ -265,6 +265,8 @@ def coverage(evidence, results, total, commands, joint, executables):
         required = list(names)
         if joint and key == "clean":
             required.append("和汉化 Zn 干净")
+        if key == "edited":
+            required.extend(("二百份运行记录只报一个文件夹", "保留和另存各五件六件"))
         if joint and key == "edited":
             required.extend(("两新版轮换重装 已修改词库和其他插件", "两新版正常交接 不重复另存设置和运行日志"))
         if key == "preinstalled":
