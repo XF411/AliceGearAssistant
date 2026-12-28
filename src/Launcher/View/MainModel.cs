@@ -376,7 +376,7 @@ namespace AliceGearAssistant.Launcher
         public bool CheckUpdates { get => settings.CheckUpdates; set { settings.CheckUpdates = value; Save(); Changed(); } }
 
         /// <summary>比当前新的每一版，从新到旧。关掉了就不发请求。</summary>
-        public Task<List<Release>> FindUpdates() => settings.CheckUpdates ? UpdateCheck.Find(log) : Task.FromResult(new List<Release>());
+        public Task<List<Release>> FindUpdates() => UpdateCheck.Find(log, () => settings.CheckUpdates);
 
         public void OpenReleases()
         {
@@ -390,7 +390,7 @@ namespace AliceGearAssistant.Launcher
         {
             if (IsRunning || installing) return;
             CheckFolder();
-            if (folder != null && conflict == null && !Installed && link.Now.Pid == 0 && !await Install()) return;
+            if (folder != null && conflict == null && !Installed && plugin != PluginState.Newer && link.Now.Pid == 0 && !await Install()) return;
             if (IsRunning) return;
             run = new DailyRun(link, settings, log, limits);
             Update();

@@ -33,12 +33,14 @@ namespace AliceGearAssistant.Launcher.Tests
             foreach (var made in runtime)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(At(made)));
-                File.WriteAllText(At(made), "x");
+                File.WriteAllText(At(made), made.EndsWith("session.json") ? "{\"port\":1,\"token\":\"local\"}" : "x");
             }
             var said = f.Remove();
-            Check("卸完保留运行文件和日志", runtime.All(x => File.ReadAllText(At(x)) == "x") &&
-                !File.Exists(At("winhttp.dll")) && !File.Exists(Path.Combine(f.PluginDir, "AliceGearAssistant.dll")) && said.Contains("runtime"), said);
-            Refused("没装时不能卸", "没有装插件", () => f.Remove());
+            var kept = Directory.GetFiles(At("AliceGear-保留"), "*", SearchOption.AllDirectories);
+            var results = kept.Length == 1 ? Path.GetDirectoryName(kept[0]).Substring(root.Length + 1) : "没有";
+            Check("卸完留下设置和日志，运行记录移出插件文件夹", runtime.Skip(2).All(x => File.ReadAllText(At(x)) == "x" && said.Contains(x)) &&
+                !File.Exists(At("winhttp.dll")) && !Directory.Exists(f.PluginDir) && kept.Length == 1 && kept[0].EndsWith(@"runtime\results\1.json") && said.Contains(results), said);
+            Check("没装时再卸也不报错", f.Remove().Contains("没有装助手"));
 
             full = Start();
             f.Install();
@@ -48,18 +50,15 @@ namespace AliceGearAssistant.Launcher.Tests
             File.WriteAllText(At("winhttp.dll"), "");
             Check("缺文件看得出来", f.Loader() == LoaderState.Broken && f.Conflict() == null);
             f.Install();
-            var retained = Directory.GetFiles(At("AliceGearAssistant-保留"));
-            Check("损坏文件在修复时另存", retained.Length == 2 && retained.All(path => new FileInfo(path).Length == 0));
-            var lines = f.InstallNotice.Split(new[] { Environment.NewLine }, StringSplitOptions.None);
-            Check("修复提示逐行列出可直接使用的相对路径", lines.Length == 3 && lines[0].Contains("已另外保存一份") &&
-                retained.All(path => lines.Skip(1).Any(line => At(line) == path)), f.InstallNotice);
-            foreach (var path in retained) File.Delete(path);
-            Directory.Delete(At("AliceGearAssistant-保留"));
-            Check("补齐", Same(Tree(), installed));
+            var empty = Directory.GetFiles(At("AliceGear-保留"), "*", SearchOption.AllDirectories);
+            Check("空文件也有归属，修复后能按原路径找到两份", Same(Tree().Where(t => !t.Contains("AliceGear-保留")).ToList(), installed)
+                && empty.Length == 2 && empty.All(path => File.ReadAllBytes(path).Length == 0)
+                && empty.Any(path => path.EndsWith("winhttp.dll")) && empty.Any(path => path.EndsWith(@"BepInEx\core\BepInEx.Preloader.dll"))
+                && f.InstallNotice.Contains("AliceGear-保留"), f.InstallNotice);
             foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories).Where(x => !x.Contains("alice_main"))) File.SetAttributes(file, FileAttributes.ReadOnly);
             f.Install();
             f.Remove();
-            Check("只读的文件也能更新和卸载", Same(Tree(), full));
+            Check("只读的文件也能更新和卸载，保留件不动", Same(Tree().Where(t => !t.Contains("AliceGear-保留")).ToList(), full) && empty.All(File.Exists));
 
             f.Install();
             var other = At(@"BepInEx\plugins\Other.dll");
@@ -71,42 +70,32 @@ namespace AliceGearAssistant.Launcher.Tests
             Start();
             f.Install();
             Put(@"BepInEx\plugins\AliceGearZhCN\AliceGearZhCN.dll", "zh");
-            Put(@"BepInEx\plugins\AliceGearZhCN\installed.json", "{\"Version\":\"1\",\"Loader\":[],\"Plugin\":[\"x\"],\"Backup\":[]}");
+            Put(@"BepInEx\plugins\AliceGearZhCN\installed.json", "{\"GameDir\":" + Json.Write(root) + ",\"Version\":\"1\",\"Loader\":[],\"Plugin\":[\"x\"],\"Backup\":[]}");
             f.Remove();
             var record = Json.Parse(File.ReadAllText(At(@"BepInEx\plugins\AliceGearZhCN\installed.json")));
             Check("BepInEx 的清单交给了汉化", record.Items("Loader").Contains(@"BepInEx\core\BepInEx.dll") && record.Items("Loader").Contains("winhttp.dll") && record.Text("Version") == "1" && record.Items("Plugin").Count == 1);
 
-            // 接口契约试验，不冒充真正的下一版汉化。大小写、路径、未知字段、去重。
+            // 不认识的字段原样留着；有副本的两份写成一样
             Start();
-            Put(@"BepInEx\config\BepInEx.cfg", "原配置");
-            Put(@"BepInEx\LogOutput.log", "原日志");
             f.Install();
-            var own = Json.Parse(File.ReadAllText(At(@"BepInEx\plugins\AliceGearAssistant\installed.json")));
-            Check("助手 preserve 为相对路径数组", own.Items("preserve").Count == 2 && own.Items("preserve").Contains(@"BepInEx\config\BepInEx.cfg"));
             Put(@"BepInEx\plugins\AliceGearZhCN\AliceGearZhCN.dll", "接口样本");
             var zhPath = @"BepInEx\plugins\AliceGearZhCN\installed.json";
-            Put(zhPath, "{\"Version\":\"1\",\"Loader\":[],\"Plugin\":[\"x\"],\"Backup\":[],\"Preserve\":[\"bepinex/config/BepInEx.cfg\",\"BepInEx/cache/chainloader_typeloader.dat\"],\"Previous\":[\"原词库\"],\"Extra\":{\"x\":true}}");
+            foreach (var copy in new[] { zhPath, zhPath + ".recovery" }) Put(copy, "{\"GameDir\":" + Json.Write(root) + ",\"Version\":\"1\",\"Loader\":[],\"Plugin\":[\"x\"],\"Backup\":[],\"Preserve\":[],\"Previous\":[\"原词库\"],\"Extra\":{\"x\":true}}");
             f.Remove();
             var merged = Json.Parse(File.ReadAllText(At(zhPath)));
-            Check("向新汉化移交 Preserve 取并集并保留未知字段", merged.Items("Preserve").Count == 3
-                && merged.Items("Preserve").Contains(@"BepInEx\LogOutput.log") && merged.Items("Preserve").Contains(@"BepInEx\cache\chainloader_typeloader.dat")
-                && merged.Items("Previous").Contains("原词库") && merged.Get("Extra").Flag("x") && merged.Get("preserve") == null);
-
-            Start();
-            f.Install();
-            var empty = Json.Parse(File.ReadAllText(At(@"BepInEx\plugins\AliceGearAssistant\installed.json")));
-            Check("空 preserve 也声明交接能力", empty.Get("preserve") is List<object> list && list.Count == 0);
+            Check("移交时保留未知字段，副本一致", merged.Items("Previous").Contains("原词库") && merged.Get("Extra").Flag("x") && merged.Items("Loader").Contains("winhttp.dll")
+                && File.ReadAllText(At(zhPath)) == File.ReadAllText(At(zhPath + ".recovery")));
 
             // 玩家自己的 BepInEx：能用就一个字节都不动，坏的补上，卸载时改回原样
             full = Start();
             f.Install();
-            Directory.Delete(At(@"BepInEx\plugins"), true);
+            Directory.Delete(At("BepInEx\\plugins"), true);
             File.WriteAllText(At("doorstop_config.ini"), "[General]\nenabled = true\ntarget_assembly = BepInEx\\core\\BepInEx.Preloader.dll\n# 我改的\n");
             var mine = Tree();
             f.Install();
             Check("不动玩家的 BepInEx", mine.All(m => Tree().Contains(m)));
             said = f.Remove();
-            Check("卸载后玩家的还在", Same(Tree(), mine) && said.Contains("不是本程序装的"), said);
+            Check("卸载后玩家的还在", Same(Tree(), mine) && said.Contains("留着没动"), said);
             File.WriteAllText(At("doorstop_config.ini"), "[UnityDoorstop]\nenabled=false\ntargetAssembly=BepInEx\\core\\BepInEx.Preloader.dll\n");
             File.Delete(At("winhttp.dll"));
             File.Delete(At(@"BepInEx\core\MonoMod.Utils.dll"));
@@ -115,32 +104,37 @@ namespace AliceGearAssistant.Launcher.Tests
             Check("玩家的坏了就补好", f.Ready);
             f.Install();
             f.Remove();
-            Check("补过的卸载时放回原样", Same(Tree(), mine));
+            Check("补过的卸载时放回原样，另存的那份也在", Same(Tree().Where(t => !t.Contains("AliceGear-保留")).ToList(), mine) && Directory.Exists(At("AliceGear-保留")));
 
-            // 换到一半有文件被占用，要全部还原
+            // 和随包一模一样的 BepInEx，没有记录说是工具装的，就是玩家自己的
+            Start();
+            f.Install();
+            Directory.Delete(f.PluginDir, true);
+            mine = Tree();
+            Put(@"BepInEx\plugins\AliceGearAssistant\AliceGearAssistant.dll", "手动放的");
+            f.Install();
+            said = f.Remove();
+            Check("手动放过插件的人，自己装的 BepInEx 留着", mine.Where(m => !m.EndsWith("|dir")).All(m => Tree().Contains(m)) && said.Contains("留着没动"), said);
+
+            // 有文件被占用：说清是哪个，松开后再点一次就好
             Start();
             f.Install();
             File.WriteAllText(At(@"BepInEx\core\BepInEx.dll"), "旧的");
             File.WriteAllText(At("winhttp.dll"), "");
-            mine = Tree();
             using (File.Open(At(@"BepInEx\core\BepInEx.dll"), FileMode.Open, FileAccess.Read, FileShare.Read))
-                Refused("文件被占用", "没有完成", () => f.Install());
-            Check("失败后还原，不留临时文件", Same(Tree(), mine));
+                Refused("装的时候被占用", @"BepInEx\core\BepInEx.dll 正被别的程序占着", () => f.Install());
+            f.Install();
+            Check("松开后装好，改过的那份另存了", f.Ready && Directory.GetFiles(At("AliceGear-保留"), "BepInEx.dll", SearchOption.AllDirectories).Any(x => File.ReadAllText(x) == "旧的"));
             using (File.Open(At(@"BepInEx\core\0Harmony.dll"), FileMode.Open, FileAccess.Read, FileShare.Read))
-                Refused("卸到一半被占用", "没有完成", () => f.Remove());
-            Check("卸载遇锁后原件不变", Same(Tree(), mine));
-            said = f.Remove();
-            retained = Directory.GetFiles(At("AliceGearAssistant-保留"));
-            Check("解锁后保留两份修改并列出路径", retained.Length == 2 &&
-                retained.Any(path => File.ReadAllText(path) == "旧的") && retained.Any(path => new FileInfo(path).Length == 0) &&
-                retained.All(path => said.Contains(Path.GetFileName(path))), said);
-            Check("加载目录没有剩下旧插件和失效引导", !Directory.Exists(At("BepInEx")) && !File.Exists(At("winhttp.dll")));
+                Refused("卸的时候被占用", @"BepInEx\core\0Harmony.dll 正被别的程序占着", () => f.Remove());
+            f.Remove();
+            Check("松开后卸干净", !Directory.Exists(At("BepInEx")) && !File.Exists(At("winhttp.dll")));
 
             foreach (var (what, word, act) in new (string, string, Action)[]
             {
                 ("BepInEx 6", "BepInEx 6", () => Put(@"BepInEx\core\BepInEx.Core.dll", "6")),
                 ("别的工具占着 winhttp.dll", "别的 mod 工具", () => { Put("winhttp.dll", "x"); File.WriteAllBytes(At("winhttp.dll"), Program.Pe(0x8664)); }),
-                ("别的工具改了配置", "别的 mod 工具", () => Put("doorstop_config.ini", "[General]\ntarget_assembly = UnityModManager\\UnityModManager.dll\n")),
+                ("别的工具改了配置", "别的 mod 工具", () => { Put("winhttp.dll", "x"); File.WriteAllBytes(At("winhttp.dll"), Program.Pe(0x8664)); Put("doorstop_config.ini", "[General]\ntarget_assembly = UnityModManager\\UnityModManager.dll\n"); }),
                 ("32 位的 winhttp.dll", "32 位", () => { Put("winhttp.dll", "x"); File.WriteAllBytes(At("winhttp.dll"), Program.Pe(0x14C)); }),
             })
             {
@@ -157,7 +151,11 @@ namespace AliceGearAssistant.Launcher.Tests
         /// <summary>清空，只留假游戏本身。</summary>
         static List<string> Start()
         {
-            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (Directory.Exists(root))
+            {
+                foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+                Directory.Delete(root, true);
+            }
             Put("alice_main.exe", "game");
             Put(@"alice_main_Data\globalgamemanagers", "game");
             f = new GameFolder(root);

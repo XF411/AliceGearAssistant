@@ -113,6 +113,8 @@ namespace AliceGearAssistant.Launcher
             var problem = folder.Conflict();
             if (problem != null) throw new UserError(problem);
             if (folder.Plugin() == PluginState.Missing) throw new UserError("插件还没有安装，请先点“安装”");
+            // 不能替玩家悄悄换回旧的，定时日常也走这里
+            if (folder.Plugin() == PluginState.Newer) throw new UserError("游戏里的插件是 " + folder.InstalledVersion + "，比本程序新。请换用更新的启动器");
 
             var s = await Next();
             var launched = s.State == LinkState.NoGame;

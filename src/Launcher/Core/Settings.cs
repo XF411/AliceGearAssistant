@@ -76,8 +76,10 @@ namespace AliceGearAssistant.Launcher
             s.Options = o.Get("options") as Dictionary<string, object> ?? s.Options;
             // 循环解析和最小化静音以前是日常的任务和选项。没存过常驻开关的才搬，所以只搬一次
             var enter = s.Options.Get("enter") as Dictionary<string, object>;
-            var resident = o.Get("resident") ?? new Dictionary<string, object> { ["analyze"] = s.Tasks.Get(Plan.Retired), ["mute"] = enter.Get("muteMinimized") };
-            foreach (var key in s.Resident.Keys.ToList()) s.Resident[key] = resident.Flag(key, (bool)s.Resident[key]);
+            var resident = o.Get("resident");
+            s.Resident["analyze"] = resident.Flag("analyze", s.Tasks.Flag(Plan.Retired, false));
+            s.Resident["mute"] = resident.Flag("mute", enter.Flag("muteMinimized", true));
+            s.Resident["battle"] = resident.Flag("battle", false);
             s.ResidentSentTo = o.Text("residentSentTo");
             s.Tasks.Remove(Plan.Retired);
             enter?.Remove("muteMinimized");

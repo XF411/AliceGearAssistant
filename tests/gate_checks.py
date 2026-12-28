@@ -1,5 +1,8 @@
 """只验证发布门禁自身，不能计作真实旧包安装。"""
+import gzip
 import hashlib
+import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -12,6 +15,38 @@ import upgrade as u
 
 
 class Gates(unittest.TestCase):
+    def test_replay_evidence(self):
+        group = dict(ok=True, commands=1, index=1, observations=1)
+        denied = dict(installer="N", action="install", expected="身份", exit=4, before={}, after={})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "001.jsonl.gz"
+            def save(item):
+                with gzip.open(path, "wt", encoding="utf8") as f:
+                    for row in (item, dict(action="follow-notice")):
+                        print(json.dumps(row), file=f)
+            save(denied)
+            result = u.evidence_step(path, group)
+            self.assertEqual(result["installers"], {"N":1})
+            self.assertEqual(result["refusals"], {"身份":1})
+            for fields in (dict(commands=2), dict(observations=2), dict(ok=False)):
+                self.assertRaises(RuntimeError, u.evidence_step, path, group | fields)
+            for fields in (dict(after={"file":"written"}), dict(exit=0)):
+                save(denied | fields)
+                self.assertRaises(RuntimeError, u.evidence_step, path, group)
+            save(denied | dict(after={"file":"changed"},expected="写不进去"))
+            self.assertEqual(u.evidence_step(path, group)["interruptedWrites"], [[1, "写不进去"]])
+
+    def test_relative_paths(self):
+        src = Path(__file__).resolve().parents[1] / "release/known-files.py"
+        spec = importlib.util.spec_from_file_location("known", src)
+        known = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(known)
+        for valid in ("winhttp.dll", "BepInEx/core/A.dll", "中文 空格/配置.ini"):
+            self.assertEqual(known.relative_member(valid), valid)
+        for invalid in ("", "../bad", "./bad", "/bad", "a//b", "C:/outside", "b:alias", "a\\b", "a # b",
+                        "a./b", "b /a", "b/NUL.txt", "x/CON", "\tfile", "a\r\nb", "a|b"):
+            self.assertRaises(ValueError, known.relative_member, invalid)
+
     def test_histories(self):
         versions = [f"A0.1.0-beta.{i}" for i in range(1, 5)]
         u.validate_history(versions, "0.1.0-beta.5")
@@ -27,13 +62,13 @@ class Gates(unittest.TestCase):
                 u.validate_history(hist, target, previous)
 
     def test_actual_releases(self):
-        versions = [f"A0.1.0-beta.{i}" for i in range(1, 9)]
+        versions = [f"A0.1.0-beta.{i}" for i in range(1, 10)]
         self.assertEqual(u.released_versions(versions[:-1]), [versions[2]])
         self.assertEqual(u.released_versions(versions), [versions[2],versions[-1]])
         self.assertEqual(u.released_versions(versions[:-1], "0.1.0-beta.3"), [versions[2]])
         self.assertRaises(RuntimeError,u.released_versions,versions,"0.1.0-beta.3")
-        self.assertEqual(u.released_versions(versions, "0.1.0-beta.8"), [versions[2],versions[-1]])
-        for invalid in ("0.1.0-beta.4", "0.1.0-beta.7", "0.1.0-beta.9"):
+        self.assertEqual(u.released_versions(versions, "0.1.0-beta.9"), [versions[2],versions[-1]])
+        for invalid in ("0.1.0-beta.4", "0.1.0-beta.8", "0.1.0-beta.10"):
             self.assertRaises(RuntimeError,u.released_versions,versions,invalid)
 
     def test_zh_routes(self):

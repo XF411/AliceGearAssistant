@@ -182,7 +182,7 @@ namespace AliceGearAssistant
             if (target == null) throw TaskEnd.Blocked("没有找到曜日协力入口，没有参与匹配");
             yield return ScrollList.Tap("打开曜日协力", Chapters, x => x == target, () => Sections.Is(Page));
             yield return Quest.Settle();
-            var open = ScrollList.Items(Stages()).Where(x => playable.Get<bool>(x) && !closed.Get<bool>(x)).ToList();
+            var open = ScrollList.Items(Stages()).Where(x => playable.Get<bool>(x) && !closed.Get<bool>(x) && stageId.Get<uint>(x) != 0).ToList();
             if (!plan.Pick(open.Select(x => level.Get<int>(x)))) throw TaskEnd.Locked("曜日协力没有能打的关卡");
             var stage = open.First(x => level.Get<int>(x) == plan.Level);
             var id = stageId.Get<uint>(stage);

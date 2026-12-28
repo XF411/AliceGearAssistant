@@ -26,9 +26,13 @@ namespace AliceGearAssistant.FakeGame
         static void Main()
         {
             scenario = File.ReadAllText(Path.Combine(root, "scenario.txt")).Trim();
-            var shown = new ManualResetEvent(false);
-            new Thread(() => { window = FakeWindow.Create("UnityWndClass", "fake game", IntPtr.Zero); shown.Set(); FakeWindow.Pump(); }) { IsBackground = true }.Start();
-            shown.WaitOne();
+            // 常驻开关的接口测试只走本机回环，不需要创建或显示游戏窗口。
+            if (scenario != "wire")
+            {
+                var shown = new ManualResetEvent(false);
+                new Thread(() => { window = FakeWindow.Create("UnityWndClass", "fake game", IntPtr.Zero); shown.Set(); FakeWindow.Pump(); }) { IsBackground = true }.Start();
+                shown.WaitOne();
+            }
             if (scenario == "noplugin") { Thread.Sleep(20000); return; }
             Thread.Sleep(300);
 

@@ -19,16 +19,16 @@ namespace AliceGearAssistant.Launcher
             try
             {
                 mutex = new Mutex(false, name);
-                if (mutex.WaitOne(0)) return;
+                if (mutex.WaitOne(60000)) return;      // 对方几秒就做完，等一等，不用玩家再点
             }
             catch (AbandonedMutexException) { return; }
             catch (Exception e) when (e is UnauthorizedAccessException || e is WaitHandleCannotBeOpenedException || e is IOException)
             {
                 mutex?.Dispose();
-                throw new UserError("无法取得安装锁，请关闭另一安装器并核对权限后重试");
+                throw new UserError("另一个安装器正以管理员身份运行。请关掉它（或者重启电脑），再点一次");
             }
             mutex.Dispose();
-            throw new UserError("另一个安装器正在处理同一游戏目录，请等它结束后重试");
+            throw new UserError("另一个安装器一直没做完。请关掉它（或者重启电脑），再点一次");
         }
         public void Dispose()
         {

@@ -39,6 +39,7 @@ namespace AliceGearAssistant.Launcher.Tests
             UpdateCheck.Fetch = _ => System.Threading.Tasks.Task.FromResult("[]");
             UpdateCheck.Browse = url => Check("不该打开网页", false, url);
             var only = Arg(args, "--only");
+            if (only == "embedded") return EmbeddedTests.Run(Arg(args, "--partner"));
             if (only == "metadata")
             {
                 var path = Arg(args, "--dll");
@@ -62,6 +63,7 @@ namespace AliceGearAssistant.Launcher.Tests
             {
                 ["plan"] = PlanTests, ["schedule"] = ScheduleTests, ["settings"] = SettingsTests, ["folder"] = FolderTests, ["install"] = () => InstallTests.Run(work), ["report"] = ReportTests,
                 ["update"] = UpdateTests.Run, ["resident"] = ResidentTests.Run,
+                ["offline-cli"] = () => CommandUpdateTests.Run(root, Fresh),
                 ["wire"] = () => ResidentTests.Wire(root, Fresh, StopFake), ["run"] = RunTests, ["trouble"] = TroubleTests, ["cli"] = CliTests, ["edge"] = () => WindowTests.Edge(Fresh, StopFake), ["pages"] = () => WindowTests.Pages(Arg(args, "--shots"), Arg(args, "--art"), Fresh, StopFake), ["window"] = () => WindowTests.Run(Arg(args, "--shots"), Arg(args, "--art"), Fresh, () => StopFake()),
             };
             try
@@ -92,7 +94,7 @@ namespace AliceGearAssistant.Launcher.Tests
             foreach (var f in Directory.GetFiles(Path.Combine(bin, "fake"))) File.Copy(f, Path.Combine(root, Path.GetFileName(f)));
             var core = Directory.CreateDirectory(Path.Combine(root, "BepInEx", "core")).FullName;
             File.Copy(Path.Combine(bin, "fake", "BepInEx.dll"), Path.Combine(core, "BepInEx.dll"));
-            File.WriteAllBytes(Path.Combine(root, "winhttp.dll"), Pe(0x8664));
+            // 缺代理时由真实安装流程补入匹配的 x64 版本，不把任意 PE 当作可用的引导。
             File.WriteAllText(Path.Combine(root, "doorstop_config.ini"), "[General]\nenabled = true\n");
             File.WriteAllText(Path.Combine(root, "scenario.txt"), scenario);
             Directory.CreateDirectory(Path.GetDirectoryName(GameFolder.Bundled));
@@ -274,6 +276,12 @@ namespace AliceGearAssistant.Launcher.Tests
                 File.WriteAllText(file, never);
                 Check("没勾过就不打开 " + never, Settings.Load().Resident["analyze"] is false && Settings.Load().Resident["mute"] is true);
             }
+            File.WriteAllText(file, "{\"tasks\":{\"analyze_loop\":true},\"options\":{\"enter\":{\"muteMinimized\":false}},\"resident\":{\"battle\":true}}");
+            var mixed = Settings.Load();
+            mixed.Save();
+            mixed = Settings.Load();
+            Check("新旧开关混存，逐项迁移缺的，不覆盖已有开关", mixed.Resident["analyze"] is true
+                && mixed.Resident["mute"] is false && mixed.Resident["battle"] is true && !mixed.Tasks.ContainsKey("analyze_loop"));
             File.WriteAllText(file, "{坏了");
             Check("设置坏了用默认值并留备份", Settings.Load().ScheduleTime == "07:00" && File.Exists(file + ".bad"));
         }
@@ -302,6 +310,15 @@ namespace AliceGearAssistant.Launcher.Tests
             f.Remove();
             Check("只移除自己的", f.Plugin() == PluginState.Missing && !Directory.Exists(f.PluginDir) && Directory.Exists(other));
 
+            // 游戏里的插件比本程序新：点“开始”和定时都不能悄悄换回旧的，也不开游戏
+            f.Install();
+            var newer = Path.Combine(f.PluginDir, "AliceGearAssistant.dll");
+            File.Copy(Path.Combine(bin, "fake", "0Harmony.dll"), newer, true);
+            var version = f.InstalledVersion;
+            var (run, _) = Play("inbox");
+            Check("误开旧启动器不会换回旧插件", f.Plugin() == PluginState.Newer && f.InstalledVersion == version && run.Problem.Contains("更新的启动器") && GameProcess.Find(root) == 0, run.Problem);
+            f.Install();
+            Check("手动点安装可以换，但要说明", f.Plugin() == PluginState.Ready && f.InstallNotice.Contains("比本程序新"), f.InstallNotice);
         }
 
         static void ReportTests()

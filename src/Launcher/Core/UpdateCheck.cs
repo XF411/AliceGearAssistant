@@ -22,7 +22,7 @@ namespace AliceGearAssistant.Launcher
 
         static async Task<string> Download(int page)
         {
-            using (var http = new HttpClient(new HttpClientHandler { UseCookies = false }) { Timeout = TimeSpan.FromSeconds(10) })
+            using (var http = new HttpClient(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(10) })
             {
                 // 只说明是哪个程序。不带令牌、版本和电脑的信息
                 http.DefaultRequestHeaders.Add("Accept", "application/vnd.github+json");
@@ -36,11 +36,15 @@ namespace AliceGearAssistant.Launcher
         }
 
         /// <summary>比当前版本新的每一版，从新到旧。没有新版本或没查到都是空的，只在日志里留一行。</summary>
-        public static async Task<List<Release>> Find(Journal log)
+        public static async Task<List<Release>> Find(Journal log, Func<bool> enabled = null)
         {
+            if (enabled?.Invoke() == false) return new List<Release>();
             try
             {
-                var found = await Task.Run(() => Newer(Current, Fetch));
+                // 查询尚未结束时也允许关掉开关。不再取下一页，已经到达的结果也不展示。
+                var fetch = Fetch;
+                var found = await Task.Run(() => Newer(Current, page => enabled?.Invoke() == false ? Task.FromResult("[]") : fetch(page)));
+                if (enabled?.Invoke() == false) return new List<Release>();
                 log.Info(found.Count == 0 ? "检查过了，没有新版本" : $"有新版本 {found[0].Version}，当前是 {Current}");
                 return found;
             }

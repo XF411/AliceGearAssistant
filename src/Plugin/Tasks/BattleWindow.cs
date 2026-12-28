@@ -27,8 +27,8 @@ namespace AliceGearAssistant
             return now.ToUnixTimeSeconds();
         }
 
-        /// <summary>开始以后过了日本时间零点，每日任务已经换新。读不到服务器时间就当没有。</summary>
-        public bool NewDay => GameState.ServerTime is DateTimeOffset now && !DailyWindow.SameDay(start, now);
+        /// <summary>按服务器时间判断每日任务有没有换新。无法读取时不确认旧计划已完成。</summary>
+        public bool NewDay => !DailyWindow.SameDay(start, ServerNow());
 
         public void CheckStages(IEnumerable<Weekday> stages)
         {

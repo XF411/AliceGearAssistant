@@ -49,12 +49,14 @@ def main():
         z = next((work/"inputs/archives").glob("AliceGear-zhCN-*.zip"))
         test("汉化候选缺摘要",False,"-ZhCandidate",z)
         test("摘要错误",False,"-ZhCandidate",z,"-Sha256","0"*64)
-        test("旧包不得冒充候选",False,"-ZhCandidate",z,"-Sha256",sha(z))
+        for old in sorted((work/"inputs/archives").glob("AliceGear-zhCN-*")):
+            test("旧包不得冒充候选 "+old.name,False,"-ZhCandidate",old,"-Sha256",sha(old))
         test("冲突参数",False,"-HistoryOnly","-ZhCandidate",z,"-Sha256",sha(z))
-        extra = work/"inputs/runner/other.dll"
-        extra.write_bytes(b"")
-        test("多出未经核实的依赖",False,"-HistoryOnly")
-        extra.unlink()
+        for path in ("runner/other.dll", "tests/json.py", "release/extra.py"):
+            extra = work/"inputs"/path
+            extra.write_bytes(b"")
+            test("多出未经核实的依赖 "+path,False,"-HistoryOnly")
+            extra.unlink()
         test("恢复全部原件",True,"-HistoryOnly")
     args.evidence.write_text(json.dumps(dict(entry=expected,tests=rows),indent=2,ensure_ascii=False),encoding="utf8")
 

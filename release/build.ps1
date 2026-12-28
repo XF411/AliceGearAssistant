@@ -1,5 +1,5 @@
 ﻿# 历史包升级验收通过后才输出 ZIP。见 docs/upgrade.md。
-# 要有装好 BepInEx 的游戏（编译插件要引用里面的程序集）。BepInEx 的官方压缩包会自动下载并核对校验值。
+# 只打包从本次提交重新编译并经过测试的文件。构建用的引擎程序集不进入交付物。
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$HistoryDir = "$PSScriptRoot\..\dist",
@@ -9,7 +9,8 @@ param(
     [string]$PreviousVersion,
     [string]$PublishedVersion,
     [string]$OutputDir = "$PSScriptRoot\..\dist",
-    [string]$ExtraHistory
+    [string]$ExtraHistory,
+    [string]$GameTypes
 )
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { throw '版本号要写成 0.1.0 或 0.1.0-beta.3' }
@@ -28,14 +29,22 @@ if (Test-Path -LiteralPath $out) { throw "同名成品已存在，不能覆盖�
 $stage = Join-Path $OutputDir ("验收-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 $pending = Join-Path $stage "AliceGearAssistant-$Version.zip"
-dotnet.exe build "$root\tests\Launcher.Tests" -c Release --nologo -v q --no-incremental "-p:Version=$Version"
-if ($LASTEXITCODE -ne 0) { throw '编译失败' }
+if (($ZhCandidate -and !$ZhSha256) -or (!$ZhCandidate -and $ZhSha256)) { throw '汉化候选和 SHA256 必须同时提供' }
+if (!$GameTypes -and $env:AGA_GAME_DIR) { $GameTypes = Join-Path $env:AGA_GAME_DIR 'alice_main_Data\Managed' }
+if (!$GameTypes) { throw '请用 -GameTypes 指定能核对当前游戏类名的程序集目录' }
+$report = Join-Path $OutputDir ("构建-" + $revision.Substring(0,10) + "-" + [Guid]::NewGuid().ToString("N").Substring(0,8))
+python.exe -I -S -B -X utf8 "$PSScriptRoot\prepare.py" $revision $Version $report $GameTypes
+if ($LASTEXITCODE) { throw '干净构建或测试没有通过' }
+$runner = "$report\runner\Launcher.Tests.exe"
+$changes = [IO.File]::ReadAllText("$PSScriptRoot\更新内容.md").Replace([Environment]::NewLine, [string][char]10)
+if ($changes -notmatch '(?m)^## 更新内容\n+(?:- [^\n]+\n?)+') { throw '缺少供更新提示读取的更新条目' }
+[IO.File]::WriteAllText("$report\更新内容.md", $changes, [Text.UTF8Encoding]::new($false))
 
 $licenses = [IO.File]::ReadAllText("$PSScriptRoot\第三方许可.txt")
 foreach ($f in @(Get-ChildItem "$PSScriptRoot\licenses\*.txt" | Sort-Object Name) + (Get-Item "$root\src\Launcher\Fonts\OFL.txt")) {
     $licenses += "`n`n==================== $($f.BaseName) ====================`n`n" + [IO.File]::ReadAllText($f.FullName)
 }
-$readme = [IO.File]::ReadAllText("$PSScriptRoot\说明.txt").Replace('{VERSION}', $Version)
+$readme = [IO.File]::ReadAllText("$PSScriptRoot\说明.txt").Replace('{VERSION}', $Version) + [Environment]::NewLine + $changes
 
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $stream = [IO.File]::Create($pending)
@@ -47,14 +56,12 @@ function Add-Entry([string]$name, [byte[]]$data) {
 }
 # 记事本要 BOM 和 CRLF 才稳
 function ConvertTo-Bytes([string]$text) { return [byte[]]((0xEF, 0xBB, 0xBF) + [Text.Encoding]::UTF8.GetBytes($text.Replace("`r`n", "`n").Replace("`n", "`r`n"))) }
-Add-Entry 'AliceGearAssistant.exe' ([IO.File]::ReadAllBytes("$root\src\Launcher\bin\Release\net48\AliceGearAssistant.exe"))
+Add-Entry 'AliceGearAssistant.exe' ([IO.File]::ReadAllBytes("$report\runner\AliceGearAssistant.exe"))
 Add-Entry '说明.txt' (ConvertTo-Bytes $readme)
 Add-Entry '第三方许可/许可证.txt' (ConvertTo-Bytes $licenses)
 foreach ($f in Get-ChildItem "$PSScriptRoot\licenses\*.zip") { Add-Entry "第三方许可/$($f.Name)" ([IO.File]::ReadAllBytes($f.FullName)) }     # LGPL 要求随附源码
 $zip.Dispose(); $stream.Dispose()
-$runner = "$root\tests\Launcher.Tests\bin\Release\net48\Launcher.Tests.exe"
-& $runner --only install --work (Join-Path $OutputDir ('安装自检-' + [Guid]::NewGuid().ToString('N')))
-if ($LASTEXITCODE -ne 0) { throw '安装器契约自检失败' }
+if ((Get-CleanSourceRevision) -ne $revision) { throw '打包时源码发生变化，本轮停止' }
 $sealed = Join-Path $OutputDir ("复核-" + $Version + "-" + [Guid]::NewGuid().ToString("N"))
 $testArgs = @("-I", "-B", "-S", "-X", "utf8", "$root\release\frozen.py", "--seal", $sealed,
               "--candidate", $pending, "--version", $Version, "--runner", $runner, "--commit", $revision,

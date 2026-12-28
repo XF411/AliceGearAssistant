@@ -32,7 +32,12 @@ namespace AliceGearAssistant.Launcher
             Deactivated += (_, __) => CommitFocused();
             PreviewMouseDown += (_, e) => { if (Keyboard.FocusedElement is TextBox box && !box.IsMouseOver) CommitFocused(); };
             Loaded += async (_, __) => await model.Watch();
-            ContentRendered += async (_, __) => ShowUpdates(await model.FindUpdates());
+            ContentRendered += FirstDisplay;
+            async void FirstDisplay(object sender, EventArgs args)
+            {
+                ContentRendered -= FirstDisplay;
+                ShowUpdates(await model.FindUpdates());
+            }
             Activated += (_, __) => model.CheckFolder();
             model.Logs.CollectionChanged += (_, e) => { FollowLog(logList, e); FollowLog(fullLog, e); };
             // 每换一项，让正在跑的那项露出来
@@ -59,14 +64,14 @@ namespace AliceGearAssistant.Launcher
         void ShowUpdates(List<Release> found)
         {
             // 查的时候可能已经把程序关了
-            if (found.Count == 0 || !IsVisible) return;
+            if (found.Count == 0 || !IsVisible || !model.CheckUpdates) return;
             if (WindowState != WindowState.Minimized) { new UpdateWindow(this, model, found).Show(); return; }
             // 最小化着就等人把窗口叫出来再弹
             void Later(object sender, EventArgs e)
             {
                 if (WindowState == WindowState.Minimized) return;
                 StateChanged -= Later;
-                new UpdateWindow(this, model, found).Show();
+                if (model.CheckUpdates) new UpdateWindow(this, model, found).Show();
             }
             StateChanged += Later;
         }
@@ -162,7 +167,7 @@ namespace AliceGearAssistant.Launcher
 
         async void RemovePlugin(object sender, RoutedEventArgs e)
         {
-            if (MessageBox.Show(this, "会卸载助手，你的设置和运行记录会留下。\n如果安装前就有手动放进去的助手插件，会恢复成原来那份。由助手安装的 BepInEx 没有别的插件在用时，会一起移除。\n\n确定卸载吗？", "AliceGearAssistant", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
+            if (MessageBox.Show(this, "会卸载助手，你的设置会留下，运行记录移到游戏文件夹里的 AliceGear-保留。\n助手装的 BepInEx 没有别的插件在用时，会一起移除；你自己装的不动。\n安装前手动放进去的助手插件不会放回去。\n\n确定卸载吗？", "AliceGearAssistant", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
                 await model.Remove();
         }
 

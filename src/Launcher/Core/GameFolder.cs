@@ -22,7 +22,11 @@ namespace AliceGearAssistant.Launcher
         public string PluginDir => Path.Combine(Root, "BepInEx", "plugins", "AliceGearAssistant");
         public string RuntimeDir => Path.Combine(PluginDir, "runtime");
         public string LoaderLog => Path.Combine(Root, "BepInEx", "LogOutput.log");
-        string Installed => Path.Combine(PluginDir, PluginFile);
+        string Installed => NativePath(Path.Combine(PluginDir, PluginFile));
+
+        // 安装、检查和卸载对同一个长路径使用相同的文件名。
+        public static string NativePath(string file) => file.Length < 240 || file.StartsWith(@"\\?\") ? file
+            : file.StartsWith(@"\\") ? @"\\?\UNC\" + file.Substring(2) : @"\\?\" + file;
 
         /// <summary>测试时换成别的插件文件；平时是 null，用嵌在程序里的。</summary>
         public static string Bundled { get; set; }
@@ -47,7 +51,7 @@ namespace AliceGearAssistant.Launcher
             try
             {
                 return !string.IsNullOrWhiteSpace(dir) && dir.IndexOfAny(Path.GetInvalidPathChars()) < 0
-                    && File.Exists(Path.Combine(dir, "alice_main.exe")) && Directory.Exists(Path.Combine(dir, "alice_main_Data"));
+                    && File.Exists(NativePath(Path.Combine(dir, "alice_main.exe"))) && Directory.Exists(NativePath(Path.Combine(dir, "alice_main_Data")));
             }
             catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException) { return false; }
         }
@@ -73,7 +77,7 @@ namespace AliceGearAssistant.Launcher
         public PluginState Plugin()
         {
             if (!File.Exists(Installed))
-                return File.Exists(Path.Combine(PluginDir, "installed.json")) || File.Exists(Path.Combine(PluginDir, "installed.json.recovery")) || File.Exists(Installed + ".zhcn-old")
+                return File.Exists(NativePath(Path.Combine(PluginDir, "installed.json"))) || File.Exists(NativePath(Path.Combine(PluginDir, "installed.json.recovery"))) || File.Exists(Installed + ".zhcn-old")
                     ? PluginState.Outdated : PluginState.Missing;
             if (ReleaseVersion.Newer(InstalledVersion, BundledVersion)) return PluginState.Newer;
             return File.ReadAllBytes(Installed).SequenceEqual(BundledPlugin) ? PluginState.Ready : PluginState.Outdated;

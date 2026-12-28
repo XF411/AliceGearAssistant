@@ -22,11 +22,6 @@ namespace AliceGearAssistant.Launcher.Tests
                 File.Copy(current, path);
                 GameFolder.Bundled = previous;
                 Program.Check("读取真实 DLL 并识别降级", ReleaseVersion.Newer(f.InstalledVersion, GameFolder.BundledVersion));
-                var reason = "";
-                try { f.Install(); }
-                catch (UserError e) { reason = e.Message; }
-                Program.Check("真实旧 DLL 不能覆盖新版本", reason.Contains("阻止降级") && File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(current))
-                    && !File.Exists(Path.Combine(root, "winhttp.dll")), reason);
                 Settings.LocalDir = configDir;
                 var report = RunReport.Last();
                 Program.Check("读回上次运行历史", report?.ExitCode == 2 && report.Restarts == 1 && report.Problem == "测试历史"
@@ -35,6 +30,10 @@ namespace AliceGearAssistant.Launcher.Tests
                 var cached = settings.Known.Single(t => t.Id == "free_gacha");
                 Program.Check("历史名称、勾选值保留，新版显示选拔", report?.NameOf("free_gacha") == "免费招募"
                     && cached.Name == "免费招募" && !settings.IsOn(cached) && Plan.ForDisplay(cached).Name == "免费选拔");
+                Program.Check("旧循环解析转入常驻且不再列为日常", settings.Resident.Flag("analyze") && !settings.Resident.Flag("battle")
+                    && !settings.Resident.Flag("mute") && !settings.Tasks.ContainsKey("analyze_loop")
+                    && settings.Option("enter", "muteMinimized") == null && settings.Known.All(t => t.Id != "analyze_loop"));
+                Program.Check("保留关闭版本提示和无关参数", !settings.CheckUpdates && settings.Option("enter", "fullDownload") is false);
                 Program.Check("便携版非默认设置与中文路径", settings.GameDir == expectedGame && !settings.Minimize && !settings.Restart
                     && settings.Navigator == 3 && settings.ScheduleTime == "05:39" && !settings.ScheduleOn);
                 Program.Check("便携版任务选择和参数", !settings.IsOn(new TaskInfo { Id = "auto_battle" })

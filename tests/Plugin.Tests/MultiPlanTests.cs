@@ -63,7 +63,13 @@ namespace AliceGearAssistant.Tests
             (fights, plan, left) = Play(5, new[] { 10 }, _ => false);
             check("联机：只有一档时输了接着打", Join(fights) == "0,10,10,10,10,10" && left == 0 && plan.Stop == null);
             (fights, plan, left) = Play(5, week, _ => false, countLoss: false);
-            check("联机：全输又都不算次数，打满 10 把就停，写明原因", fights.Count(f => f > 0) == MultiPlan.MaxFights && left == 5 && plan.Stop.Contains("10 把"));
+            check("联机：一路输到最低档又都不计数，五把就停", Join(fights) == "0,55,0,40,0,20,0,10,10" && left == 5
+                && plan.Stop.Contains("没有计入次数") && plan.Stop.Contains("最低难度") && !plan.More);
+            (fights, plan, left) = Play(4, week, _ => false, countLoss: false);
+            check("联机：最低档只试过一把但整批全输没涨，不再多打", Join(fights) == "0,55,0,40,0,20,0,10" && left == 4
+                && plan.Stop.Contains("最低难度") && !plan.More);
+            (fights, plan, left) = Play(2, new[] { 10 }, _ => false, countLoss: false);
+            check("联机：仅有一档，没计数只打一批", Join(fights) == "0,10,10" && left == 2 && plan.Stop.Contains("最低难度"));
 
             (fights, plan, left) = Play(5, week, _ => true, stuck: true);
             check("联机：赢了次数却一点没涨就停", fights.Count(f => f > 0) == 5 && left == 5 && plan.Stop.Contains("一点没增加"));
@@ -90,7 +96,12 @@ namespace AliceGearAssistant.Tests
             plan.Pick(week);
             while (plan.Record(true)) { }
             check("联机：全赢但打的途中过了零点，说是换日，不说没增加", !plan.Verify(5, newDay: true) && plan.Stop.Contains("零点") && !plan.Stop.Contains("一点没增加") && !plan.More);
-            check("联机：过了零点但已经够了，照样算完成", new MultiPlan(1).Verify(0, newDay: true));
+            plan = new MultiPlan(1);
+            plan.Pick(week);
+            plan.Record(true);
+            check("联机：跨日 5/5 不代表昨天完成，不能续打", !plan.Verify(0, newDay: true) && plan.Stop.Contains("零点") && !plan.More);
+            check("联机：重跑读到当天 5/5 不建房", !new MultiPlan(0).More);
+            check("联机：只读到无效档位不能建房", !new MultiPlan(2).Pick(new[] { -1, 0 }));
             check("联机：涨得比打的多，不当成功", new MultiPlan(5) is MultiPlan odd && odd.Pick(week) && !odd.Record(false) && !odd.Verify(2) && odd.Stop != null);
             check("联机：没有能打的关就不选", !new MultiPlan(5).Pick(new int[0]));
             // 任何一档赢或输的组合都要停得下来，而且不超过上限

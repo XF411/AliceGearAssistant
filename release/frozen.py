@@ -59,29 +59,31 @@ def seal(a):
     directory = a.seal.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     root = ROOT.parent
-    sources = {"tests/"+n:root/"tests"/n for n in ("upgrade.py","gate_checks.py")}
+    sources = {"tests/"+n:root/"tests"/n for n in ("upgrade.py", "gate_checks.py", "simple.py", "upgrade-cases.json")}
+    for name in ("release/known-files.py", "src/Launcher/known-files.txt"):
+        sources[name] = root/name
     sources["lib/"+LOADER] = root/"lib"/LOADER
     sources["candidate/"+a.candidate.name] = a.candidate
-    for name in (RUNNER, RUNNER+".config", LAUNCH, LAUNCH+".config"):
+    for name in (RUNNER, RUNNER+".config", LAUNCH, LAUNCH+".config", "KeepUserPlugin.dll"):
         sources["runner/"+name] = a.runner.parent/name
     sys.path.insert(0, str(root/"tests"))
     from upgrade import HISTORY, OLD_LOADERS, DEV, DEV_SHA256
-    if a.version.startswith("0.1.0-beta."):
-        development = a.history/DEV
-        require(sha(development)==DEV_SHA256, "旧开发版来源不符")
-        sources["archives/"+DEV]=development
+    development = a.history/DEV
+    require(sha(development)==DEV_SHA256, "旧开发版来源不符")
+    sources["archives/"+DEV]=development
     extra = {}
     if a.extra:
         extra = json.loads(a.extra.read_text(encoding="utf-8-sig"))
         sources["extra.json"] = a.extra
         require(not (extra.keys() & (HISTORY.keys() | OLD_LOADERS.keys())), "历史包重复")
     for name, h in (HISTORY | OLD_LOADERS | extra).items():
-        require(Path(name).name == name and name.endswith(".zip"), "无效归档名")
+        require(Path(name).name == name and name.endswith((".zip", ".exe")) and name != DEV, "无效归档名")
         p = (a.zh_history if name.startswith("AliceGear-zhCN-") else a.history)/name
         require(sha(p) == h.lower(), "历史包校验失败 "+name)
         sources["archives/"+name] = p
     for name, p in sources.items():
         copy(p, directory/"inputs"/name)
+    require(all(sha(directory/"inputs"/n) == sha(p) for n,p in sources.items()), "复制时输入发生变化")
     data = dict(commit=a.commit, version=a.version, previous=a.previous, released=a.released, files={n:sha(p) for n,p in sources.items()})
     manifest = directory/"manifest.json"
     manifest.write_text(json.dumps(data,indent=2,sort_keys=True), encoding="utf8")
@@ -115,7 +117,11 @@ def verify(a):
         def check():
             for name, h in files.items():
                 require(sha(work/name) == h, "隔离输入发生变化 "+name)
-        check()
+            for folder in ("runner","tests","release","lib","archives","candidate","src"):
+                for entry in (work/folder).rglob("*"):
+                    require(not entry.is_file() or entry.relative_to(work).as_posix() in files,
+                            "存在未验证的隔离输入 " + str(entry))
+            require(not a.zh_candidate or sha(zh) == a.sha256.lower(), "汉化候选改变")
         candidate = work/"candidate"/("AliceGearAssistant-"+data["version"]+".zip")
         require(exe_hash(candidate) == sha(work/"runner"/LAUNCH), "运行器旁 EXE 不等于成品")
         args = ["--candidate",candidate,"--version",data["version"],"--runner",work/"runner"/RUNNER,
@@ -125,7 +131,7 @@ def verify(a):
             require(zh.suffix.lower() in (".exe",".zip") and re.fullmatch("[0-9A-Fa-f]{64}",a.sha256),"汉化参数无效")
             copy(a.zh_candidate,zh)
             require(sha(zh) == a.sha256.lower(), "汉化候选摘要错误")
-            require(all(exe_hash(p) != exe_hash(zh) for p in (work/"archives").glob("AliceGear-zhCN-*.zip")),
+            require(all(exe_hash(p) != exe_hash(zh) for p in (work/"archives").glob("AliceGear-zhCN-*")),
                     "汉化候选不能使用历史 EXE")
             args.extend(["--zh-candidate",zh])
         if data["released"]:
@@ -134,10 +140,38 @@ def verify(a):
             args.extend(["--previous",data["previous"]])
         if (work/"extra.json").exists():
             args.extend(["--extra",work/"extra.json"])
+        check()
+        cases = json.loads((work/"tests/upgrade-cases.json").read_text(encoding="utf8"))
+        table = work/"src/Launcher/known-files.txt"
+        require(cases["table"] == sha(table), "共用判例对应的内容表不匹配")
         print("已核对冻结输入",len(files),"项",a.hash,flush=True)
         if a.verify_only:
             return
         env = dict(os.environ, TEMP=str(work), TMP=str(work))
+        inventory = work/"history.json"
+        subprocess.run([sys.executable, "-I", "-B", "-S", "-X", "utf8", work/"release/known-files.py", work/"archives",
+                        "--check", table, "--inventory", inventory], cwd=work, env=env, check=True)
+        check()
+        readback = [work/"runner"/RUNNER, "--only", "embedded"]
+        if a.zh_candidate:
+            other = work/"partner-resources.exe"
+            if zh.suffix.lower() == ".zip":
+                with zipfile.ZipFile(zh) as package:
+                    name, = [n for n in package.namelist() if n.lower().endswith(".exe")]
+                    other.write_bytes(package.read(name))
+            else:
+                copy(zh, other)
+            require(sha(other) == exe_hash(zh), "汉化候选解包不符")
+            readback.extend(["--partner", other])
+        result = subprocess.run(readback, cwd=work, env=env, check=True,
+                                capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
+        embedded = json.loads(result.stdout.decode("utf-8-sig"))
+        require(embedded["exe"] == exe_hash(candidate) and embedded["version"] == data["version"]
+                and embedded["known-files.txt"] == sha(table) and embedded["loader.zip"] == sha(work/"lib"/LOADER),
+                "实际加载的 EXE、版本、引导或内嵌内容表和冻结来源不同")
+        if a.zh_candidate:
+            require(embedded.get("zhExe") == exe_hash(zh) and embedded.get("zhTable") == sha(table),
+                    "汉化安装器按资源名读取的共用表或 EXE 摘要不一致")
         for script, parameters in (("gate_checks.py",[]), ("upgrade.py",args+["--evidence",a.evidence.resolve()])):
             check()
             subprocess.run([sys.executable,"-I","-B","-S","-X","utf8",work/"tests"/script,*parameters],
@@ -145,9 +179,21 @@ def verify(a):
         check()
         require(not a.zh_candidate or sha(zh) == a.sha256.lower(), "汉化候选改变")
         result = json.loads((a.evidence/"result.json").read_text(encoding="utf8"))
-        require(result["commands"] > 0 and result["groups"] > 0, "无有效验收结果")
+        require(result["commands"] > 0 and result["groups"] > 0 and result.get("recovery",{}).get("groups",0) > 0, "无有效验收结果")
+        require(result["dlls"]["new"] == embedded["plugin.dll"], "安装实际落盘的插件和 EXE 资源不符")
+        index = a.evidence/"coverage.json"
+        coverage = json.loads(index.read_text(encoding="utf8"))
+        require(sha(index) == result["recovery"]["coverage"] and coverage["table"] == sha(table)
+                and coverage["cases"] == sha(work/"tests/upgrade-cases.json")
+                and set(coverage["topics"]) == set(cases["cases"]) and coverage["joint"] == bool(a.zh_candidate)
+                and len(coverage["matrix"]) == result["groups"]
+                and len(coverage["recovery"]) == result["recovery"]["groups"], "共享判例与验收证据不符")
+        copy(inventory, a.evidence/"history.json")
+        (a.evidence/"embedded.json").write_text(json.dumps(embedded,indent=2),encoding="utf8")
         (a.evidence/"frozen.json").write_text(json.dumps(dict(commit=data["commit"], manifest=a.hash, script=sha(Path(__file__)),
-            entry=sha(ROOT/"联合复核.ps1"), zh=a.sha256, historyOnly=a.history_only),indent=2),encoding="utf8")
+            entry=sha(ROOT/"联合复核.ps1"), zh=a.sha256, historyOnly=a.history_only, candidate=sha(candidate),
+            cases=sha(work/"tests/upgrade-cases.json"), table=sha(table), results=sha(a.evidence/"result.json"),
+            embedded=sha(a.evidence/"embedded.json"), coverage=sha(index), history=sha(inventory)),indent=2),encoding="utf8")
 
 
 def main():

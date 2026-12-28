@@ -133,7 +133,7 @@ namespace AliceGearAssistant.Launcher.Tests
 
         public static void Wire(string root, Action<string> fresh, Action stop)
         {
-            fresh("normal");
+            fresh("wire");
             // 从旧设置开始：勾过循环解析，关掉过静音
             Directory.CreateDirectory(Settings.LocalDir);
             File.WriteAllText(Path.Combine(Settings.LocalDir, "settings.json"), "{\"gameDir\":" + Json.Write(root) + ",\"tasks\":{\"analyze_loop\":true},\"options\":{\"enter\":{\"muteMinimized\":false}}}");

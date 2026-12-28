@@ -82,7 +82,13 @@ namespace AliceGearAssistant.Launcher.Tests
             }
 
             UpdateCheck.Current = "0.1.0-beta.1";
+            var requests = 0;
+            var enabled = false;
             var many = Serve(Betas(251, 1));
+            UpdateCheck.Fetch = page => { requests++; enabled = false; return many(page); };
+            Check("未开启不取第一页", UpdateCheck.Find(log, () => enabled).GetAwaiter().GetResult().Count == 0 && requests == 0);
+            enabled = true;
+            Check("取到第一页时已关闭，不再翻页也不弹窗", UpdateCheck.Find(log, () => enabled).GetAwaiter().GetResult().Count == 0 && requests == 1);
             Quiet("中途一页失败，不给缺了几版的清单", page => page == 2 ? throw new HttpRequestException("GitHub 返回 502") : many(page), "502");
             Quiet("中途一页看不懂也一样", page => page == 3 ? Task.FromResult("{\"message\":\"rate limit\"}") : many(page), "没查到");
             Quiet("翻满 10 页还没到头", Serve(Betas(1200, 1)), "没翻到头");
