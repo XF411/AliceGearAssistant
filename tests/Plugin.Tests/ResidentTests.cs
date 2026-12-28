@@ -54,73 +54,9 @@ namespace AliceGearAssistant.Tests
 
         // ───── 循环解析 ─────
 
-        sealed class Desk
-        {
-            public double Now;
-            public ShellStock Stock = new ShellStock { Shells = 5, Empty = 2 };
-            public long? Gem = 100;
-            public TaskEnd Trouble;
-            public string NotNow;
-            public bool Logged = true, Daily, Playing, Pressed;
-            /// <summary>解析窗开着。让开时会留在那里，也可能是玩家自己开的。</summary>
-            public bool Window;
-            public int Opened, Closed, Cleaned, Asked, Looked;
-            public bool LeftOpen;
-            public Func<TaskContext, IEnumerator> Body;
-            public readonly AnalyzeLoop Loop;
-
-            public Desk()
-            {
-                Body = Place;
-                Loop = new AnalyzeLoop
-                {
-                    LoggedIn = () => Logged,
-                    Look = () => { Looked++; return Stock; },
-                    NotNow = left => { Asked++; return Window && !left ? "有窗口开着" : NotNow; },
-                    Work = Open,
-                    Trouble = () => Trouble,
-                    ReadGem = () => Gem,
-                    Cleanup = () => Cleaned++,
-                };
-            }
-
-            IEnumerator Open(TaskContext ctx, bool left)
-            {
-                Opened++;
-                LeftOpen = left;
-                Window = true;
-                yield return Body(ctx);
-                Window = false;
-                Closed++;
-            }
-
-            public IEnumerator Place(TaskContext ctx)
-            {
-                ctx.Step("放");
-                yield return 5f;
-                var n = Math.Min(Stock.Empty ?? 1, Stock.Shells ?? 1);
-                Stock = new ShellStock { Shells = Stock.Shells - n, Empty = 0, Wait = 600 };
-                ctx.Finish(n > 0 ? Outcome.Done : Outcome.Nothing, "解析了 " + n + " 个");
-            }
-
-            public void Run(double seconds)
-            {
-                for (var end = Now + seconds; Now < end - 0.001;) { Now += 0.1; Loop.Tick(Now, Daily, Playing, Pressed); }
-            }
-
-            public void Press()
-            {
-                Pressed = true;
-                Run(0.1);
-                Pressed = false;
-            }
-
-            public string State => Loop.State.ToString();
-        }
-
         static void Loop()
         {
-            var d = new Desk();
+            var d = new AnalysisDesk();
             d.Run(10);
             check("解析：关着什么也不做", d.State == "Off" && d.Opened == 0 && d.Looked == 0);
             d.Loop.Turn(true);
@@ -139,7 +75,7 @@ namespace AliceGearAssistant.Tests
             d.Run(5);
             check("解析：没有贝壳是等待，不是出错", d.State == "Waiting" && d.Loop.Detail.Contains("没有贝壳"));
 
-            d = new Desk { NotNow = "等你回到主页", Playing = true };
+            d = new AnalysisDesk { NotNow = "等你回到主页", Playing = true };
             d.Loop.Turn(true);
             d.Run(5);
             check("解析：玩家在操作就让开，连场景都不看", d.State == "Paused" && d.Asked == 0);
@@ -155,7 +91,7 @@ namespace AliceGearAssistant.Tests
             d.Run(5);
             check("解析：日常在跑就暂停", d.State == "Paused" && d.Opened == 0 && d.Loop.Detail.Contains("日常"));
 
-            d = new Desk();
+            d = new AnalysisDesk();
             d.Loop.Turn(true);
             d.Run(3);
             d.Daily = true;
@@ -165,7 +101,7 @@ namespace AliceGearAssistant.Tests
             d.Run(3);
             check("解析：日常完了接着做，先收拾上次留下的窗", d.State == "Working" && d.Opened == 2 && d.LeftOpen);
 
-            d = new Desk();
+            d = new AnalysisDesk();
             d.Loop.Turn(true);
             d.Run(3);
             d.Pressed = true;
@@ -177,7 +113,7 @@ namespace AliceGearAssistant.Tests
             d.Run(15);
             check("解析：一分钟后接着做", d.Opened == 2 && d.LeftOpen);
 
-            d = new Desk();
+            d = new AnalysisDesk();
             d.Loop.Turn(true);
             d.Run(3);
             d.Press();
@@ -189,7 +125,7 @@ namespace AliceGearAssistant.Tests
             d.Run(3);
             check("解析：玩家自己关掉以后接着做，不当成有窗要收", d.State == "Working" && d.Opened == 2 && !d.LeftOpen);
 
-            d = new Desk();
+            d = new AnalysisDesk();
             d.Loop.Turn(true);
             d.Run(3);
             d.Loop.Turn(false);
@@ -197,7 +133,7 @@ namespace AliceGearAssistant.Tests
             d.Run(20);
             check("解析：放完就停在关着，窗也关了", d.State == "Off" && d.Closed == 1 && d.Opened == 1);
 
-            d = new Desk();
+            d = new AnalysisDesk();
             d.Loop.Turn(true);
             d.Run(3);
             d.Gem = 95;
@@ -209,34 +145,34 @@ namespace AliceGearAssistant.Tests
             d.Run(3);
             check("解析：再打开一次就重新来过，之前花的不算", d.State == "Working" && d.Opened == 2);
 
-            d = new Desk();
+            d = new AnalysisDesk();
             d.Loop.ReadGem = () => throw new InvalidOperationException("读不到");
             d.Loop.Turn(true);
             d.Run(5);
             check("解析：读不到余额也停", d.State == "Blocked" && d.Loop.Detail.Contains("余额"));
 
             IEnumerator Forever(TaskContext c) { c.Step("转圈"); while (true) yield return 1f; }
-            d = new Desk { Body = Forever };
+            d = new AnalysisDesk { Body = Forever };
             d.Loop.Turn(true);
             d.Run(AnalyzeLoop.WorkSeconds + 5);
             check("解析：做太久会超时，写明停在哪", d.State == "Blocked" && d.Loop.Detail.Contains("转圈"));
 
             IEnumerator Broken(TaskContext c) { yield return null; throw TaskEnd.Failed("点了没反应"); }
-            d = new Desk { Body = Broken };
+            d = new AnalysisDesk { Body = Broken };
             d.Loop.Turn(true);
             d.Run(600);
             check("解析：失败就停下写原因", d.State == "Blocked" && d.Loop.Detail.Contains("点了没反应") && d.Opened == 1);
 
             // 开窗之前就知道在维护
             IEnumerator Closed(TaskContext c) { d.Window = false; yield return null; throw TaskEnd.Maintenance("解析维护中"); }
-            d = new Desk { Body = Closed };
+            d = new AnalysisDesk { Body = Closed };
             d.Loop.Turn(true);
             d.Run(300);
             check("解析：维护时等着，十分钟才再试", d.State == "Waiting" && d.Loop.Detail == "解析维护中" && d.Opened == 1);
             d.Run(320);
             check("解析：十分钟后再试一次", d.Opened == 2);
 
-            d = new Desk { Trouble = TaskEnd.NeedsRestart("游戏弹出了网络报错框") };
+            d = new AnalysisDesk { Trouble = TaskEnd.NeedsRestart("游戏弹出了网络报错框") };
             d.Loop.Turn(true);
             d.Run(5);
             check("解析：报错框要人处理", d.State == "Blocked" && d.Opened == 0);
@@ -248,12 +184,12 @@ namespace AliceGearAssistant.Tests
             check("解析：动手途中弹了报错框，马上停", d.State == "Blocked" && d.Cleaned == 1);
 
             IEnumerator Nothing(TaskContext c) { yield return 1f; c.Finish(Outcome.Nothing, "没有空槽"); }
-            d = new Desk { Body = Nothing };
+            d = new AnalysisDesk { Body = Nothing };
             d.Loop.Turn(true);
             d.Run(500);
             check("解析：开了窗却没得放，不会反复开窗", d.Opened == 1 && d.State == "Waiting");
 
-            d = new Desk { Stock = new ShellStock() };
+            d = new AnalysisDesk { Stock = new ShellStock() };
             d.Body = c => Blind(c);
             IEnumerator Blind(TaskContext c) { yield return 1f; c.Finish(Outcome.Done, "解析了 1 个"); }
             d.Loop.Turn(true);
@@ -263,7 +199,7 @@ namespace AliceGearAssistant.Tests
             d.Run(5);
             check("解析：能读到了就不用再等", d.Opened >= 2);
 
-            d = new Desk { Stock = new ShellStock(), Body = c => Blind(c) };
+            d = new AnalysisDesk { Stock = new ShellStock(), Body = c => Blind(c) };
             d.Loop.Turn(true);
             d.Run(0.5);
             d.Press();
@@ -275,53 +211,12 @@ namespace AliceGearAssistant.Tests
 
         // ───── 战斗辅助 ─────
 
-        sealed class Field
-        {
-            public double Now;
-            public object Fight;
-            public bool Act = true, Hold, Daily, Click, Press, Ok = true;
-            public long? Gem = 100;
-            public TaskEnd Trouble;
-            public int Turns, Cleaned, Looks, Asked;
-            public readonly BattleAssist Assist;
-
-            public Field()
-            {
-                Assist = new BattleAssist
-                {
-                    Battle = () => Fight,
-                    Supported = () => { Asked++; return Ok; },
-                    CanAct = () => Act,
-                    Held = () => { Looks++; return Hold; },
-                    Turns = Turn,
-                    Trouble = () => Trouble,
-                    ReadGem = () => Gem,
-                    Cleanup = () => Cleaned++,
-                };
-            }
-
-            public IEnumerator Turn(int n) { Turns++; yield return 1f; }
-
-            public void Run(double seconds)
-            {
-                for (var end = Now + seconds; Now < end - 0.001;)
-                {
-                    Now += 0.02;
-                    Assist.Tick(Now, Daily, Press, Click);
-                    Press = Click = false;
-                }
-            }
-
-            public string State => Assist.State.ToString();
-            public string Hint => Assist.Hint(Now);
-        }
-
         /// <summary>编号在 after 之后的日志，“级别 内容”。</summary>
         static List<string> Lines(long after) => ((IEnumerable)Log.Read(after)["lines"]).Cast<Dictionary<string, object>>().Select(l => l["level"] + " " + l["text"]).ToList();
 
         static void Assist()
         {
-            var f = new Field { Fight = new object() };
+            var f = new BattleField { Fight = new object() };
             f.Run(2);
             check("辅助：关着不动手，也不去看", f.State == "Off" && f.Turns == 0 && f.Looks == 0 && f.Hint == null);
             f.Press = true;
@@ -399,12 +294,12 @@ namespace AliceGearAssistant.Tests
             f.Run(4);
             check("辅助：关掉以后提示会消失", f.Hint == null);
 
-            f = new Field { Fight = new object(), Ok = false };
+            f = new BattleField { Fight = new object(), Ok = false };
             f.Assist.Turn(true);
             f.Run(20);
             check("辅助：联机和指挥官模式不动手，一场只问一次", f.Turns == 0 && f.State == "Waiting" && f.Asked == 1 && f.Hint == null);
 
-            f = new Field { Fight = new object(), Act = false };
+            f = new BattleField { Fight = new object(), Act = false };
             f.Assist.Turn(true);
             f.Click = true;
             f.Run(5);
@@ -418,7 +313,7 @@ namespace AliceGearAssistant.Tests
             f.Run(0.3);
             check("辅助：弹了报错框停手", f.State == "Blocked");
 
-            f = new Field { Fight = new object() };
+            f = new BattleField { Fight = new object() };
             f.Assist.Turns = _ => throw new InvalidOperationException("坏了");
             f.Assist.Turn(true);
             f.Run(1);
@@ -428,21 +323,21 @@ namespace AliceGearAssistant.Tests
             f.Run(1);
             check("辅助：下一场照常", f.State == "Working");
 
-            f = new Field { Fight = new object() };
+            f = new BattleField { Fight = new object() };
             f.Assist.Supported = () => throw new InvalidOperationException("关卡类型对不上");
             f.Assist.Turn(true);
             var from = (long)Log.Read(0)["next"];
             f.Run(3);
             var told = Lines(from);
             check("辅助：还没动手就出错，日志里也有原因和出错的位置，只记一次", f.State == "Blocked" && told.Count(l => l.StartsWith("warn ") && l.Contains("关卡类型对不上")) == 1 && told.Count(l => l.StartsWith("error ") && l.Contains(nameof(ResidentTests))) == 1 && told.Count == 2);
-            f = new Field();
+            f = new BattleField();
             f.Assist.Battle = () => throw new InvalidOperationException("读不到战斗");
             f.Assist.Turn(true);
             from = (long)Log.Read(0)["next"];
             f.Run(3);
             check("辅助：每帧都出错时不刷日志", Lines(from).Count == 2);
 
-            f = new Field { Fight = new object() };
+            f = new BattleField { Fight = new object() };
             f.Assist.Unavailable = () => "要等本程序更新：战斗操作缺 Battle.IsDemo";
             f.Press = true;
             f.Run(1);
@@ -452,7 +347,7 @@ namespace AliceGearAssistant.Tests
             f.Run(1);
             check("辅助：用不了时再按一次是关掉", !f.Assist.On && f.Hint.Contains("已关闭"));
 
-            f = new Field { Fight = new object() };
+            f = new BattleField { Fight = new object() };
             f.Assist.Turn(true);
             f.Run(1);
             f.Fight = null;

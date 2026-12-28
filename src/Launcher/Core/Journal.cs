@@ -3,15 +3,6 @@ using System.IO;
 
 namespace AliceGearAssistant.Launcher
 {
-    public sealed class LogLine
-    {
-        public DateTime Time { get; set; }
-        public string Level { get; set; }
-        public string Text { get; set; }
-        public string Clock => Time.ToString("HH:mm:ss");
-        public override string ToString() => $"{Time:yyyy-MM-dd HH:mm:ss} {(Level == "error" ? "错误" : Level == "warn" ? "注意" : "　　")} {Text}";
-    }
-
     /// <summary>日志：启动器自己的和插件的合在一起，写到 local/logs，一天一个文件。</summary>
     public sealed class Journal
     {

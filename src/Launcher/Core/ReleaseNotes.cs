@@ -5,20 +5,6 @@ using System.Text.RegularExpressions;
 
 namespace AliceGearAssistant.Launcher
 {
-    /// <summary>修改内容里的一行，全是普通文字。</summary>
-    public sealed class NoteLine
-    {
-        public string Text { get; set; }
-        /// <summary>行首的“・”或序号，不是列表就是空的。</summary>
-        public string Mark { get; set; } = "";
-        public bool Title { get; set; }
-        /// <summary>和上一行之间空开一点。</summary>
-        public bool Gap { get; set; }
-        /// <summary>左边缩进多少。</summary>
-        public double Indent { get; set; }
-        public override string ToString() => Mark + Text;
-    }
-
     /// <summary>把 Markdown 写的发布说明变成一行行普通文字。只去掉认得的标记，其余原样留着，一个字都不丢。</summary>
     public static class ReleaseNotes
     {
@@ -37,16 +23,8 @@ namespace AliceGearAssistant.Launcher
             // 代码、图片和链接、两种加粗
             mark = Rule(@"(?<!`)(`+)(?!`)(?<code>.+?)(?<!`)\1(?!`)|!?\[(?<link>[^\[\]]*)\]\((?:[^()\s]|\([^()\s]*\))*(?:\s+""[^""]*"")?\)|\*\*(?=\S)(?<bold>.+?)(?<=\S)\*\*|(?<!\w)__(?=\S)(?<bold>.+?)(?<=\S)__(?!\w)");
 
-        sealed class Raw
-        {
-            public string Text;
-            /// <summary>几级标题，0 不是标题。</summary>
-            public int Level;
-            public bool Code;
-            public bool Hashed => Try(hash, Text).Success;
-            /// <summary>校验值删掉以后剩下的表头、文件名之类。</summary>
-            public bool Leftover => Text.Length < 200 && Try(leftover, Text).Success;
-        }
+        internal static bool HasDigest(string text) => Try(hash, text).Success;
+        internal static bool IsDigestHeader(string text) => text.Length < 200 && Try(leftover, text).Success;
 
         public static List<NoteLine> Read(string body)
         {
@@ -73,9 +51,9 @@ namespace AliceGearAssistant.Launcher
             return rest.Length > 0 && char.IsWhiteSpace(rest[rest.Length - 1]) ? rest.TrimEnd() : title;
         }
 
-        static List<Raw> Split(string body)
+        static List<ReleaseParagraph> Split(string body)
         {
-            var all = new List<Raw>();
+            var all = new List<ReleaseParagraph>();
             string open = null;
             foreach (var line in body.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
             {
@@ -84,19 +62,19 @@ namespace AliceGearAssistant.Launcher
                 if (open != null)
                 {
                     if (f.Success && f.Groups[1].Value.StartsWith(open, StringComparison.Ordinal) && f.Groups[2].Value.Trim().Length == 0) open = null;
-                    else all.Add(new Raw { Text = line, Code = true });
+                    else all.Add(new ReleaseParagraph { Text = line, Code = true });
                     continue;
                 }
                 var h = Try(heading, line);
-                all.Add(h.Success ? new Raw { Text = Closed(h.Groups[2].Value), Level = h.Groups[1].Length } : new Raw { Text = line });
+                all.Add(h.Success ? new ReleaseParagraph { Text = Closed(h.Groups[2].Value), Level = h.Groups[1].Length } : new ReleaseParagraph { Text = line });
             }
             return all;
         }
 
         /// <summary>去掉带校验值的行，以及除了校验值什么都没有的小节。</summary>
-        static List<Raw> WithoutHashes(List<Raw> all)
+        static List<ReleaseParagraph> WithoutHashes(List<ReleaseParagraph> all)
         {
-            var kept = new List<Raw>();
+            var kept = new List<ReleaseParagraph>();
             for (var i = 0; i < all.Count; i++)
             {
                 if (all[i].Level > 0)
@@ -111,7 +89,7 @@ namespace AliceGearAssistant.Launcher
             return kept;
         }
 
-        static List<NoteLine> Show(IEnumerable<Raw> raw)
+        static List<NoteLine> Show(IEnumerable<ReleaseParagraph> raw)
         {
             var lines = new List<NoteLine>();
             var indents = new Stack<int>();

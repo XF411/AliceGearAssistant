@@ -9,9 +9,7 @@ namespace AliceGearAssistant
     {
         const int Keep = 2000;
 
-        sealed class Line { public long N; public string Time, Level, Text; }
-
-        static readonly Queue<Line> lines = new Queue<Line>();
+        static readonly Queue<BufferedLine> lines = new Queue<BufferedLine>();
         static long last;
 
         /// <summary>参数：级别、内容。</summary>
@@ -25,7 +23,7 @@ namespace AliceGearAssistant
         {
             lock (lines)
             {
-                lines.Enqueue(new Line { N = ++last, Time = Clock.Iso(DateTimeOffset.Now), Level = level, Text = text });
+                lines.Enqueue(new BufferedLine { N = ++last, Time = Clock.Iso(DateTimeOffset.Now), Level = level, Text = text });
                 if (lines.Count > Keep) lines.Dequeue();
             }
             Sink?.Invoke(level, text);

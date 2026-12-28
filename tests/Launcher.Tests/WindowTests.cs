@@ -443,12 +443,6 @@ namespace AliceGearAssistant.Launcher.Tests
             window.Close();
         }
 
-        sealed class BindingErrors : TraceListener
-        {
-            public override void Write(string message) { }
-            public override void WriteLine(string message) => Program.Check("绑定", false, message);
-        }
-
         static void Open()
         {
             model = new MainModel(Program.Quick);

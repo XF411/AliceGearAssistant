@@ -9,18 +9,6 @@ using System.Threading;
 
 namespace AliceGearAssistant
 {
-    public sealed class HttpRequest
-    {
-        public string Method, Path, Query, Body;
-    }
-
-    /// <summary>带状态码的错误，会变成 {"error":"…"}。</summary>
-    public sealed class HttpError : Exception
-    {
-        public readonly int Status;
-        public HttpError(int status, string message) : base(message) => Status = status;
-    }
-
     /// <summary>
     /// 只够本机启动器用的小型 HTTP 服务：只听 127.0.0.1，端口由系统随机分配，
     /// 每个请求都要带令牌。网页发来的请求（带 Origin）一律拒绝。

@@ -6,15 +6,6 @@ using System.Threading.Tasks;
 
 namespace AliceGearAssistant.Launcher
 {
-    /// <summary>发布页上的一版。</summary>
-    public sealed class Release
-    {
-        public string Version { get; set; }
-        /// <summary>发布日期，读不出来是空字符串。</summary>
-        public string Date { get; set; }
-        public List<NoteLine> Notes { get; set; }
-    }
-
     /// <summary>向 GitHub 查有没有新版本。查不到就当没有，不影响启动。</summary>
     public static class UpdateCheck
     {
