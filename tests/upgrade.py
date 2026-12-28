@@ -135,7 +135,8 @@ CASES = {
     "edited": ("保留同目录用户设置与常驻静音偏好", "玩家换掉或改过装好的文件", "别的插件"),
     "ledger": ("安装记录丢失", "安装记录为空", "安装记录截断", "安装记录来自别处", "预置引导不因错误或异地清单被认领"),
     "older": ("升级 A1", "升级 A2", "升级 A3", "和汉化 Z1 干净", "和汉化 Z2 干净", "和汉化 中途升级汉化"),
-    "config": ("带引号的目标和同名非目标开关", "备份丢失或被盖 5.4.21 缺 winhttp", "备份丢失或被盖 旧写法的配置"),
+    "config": ("带引号的目标和同名非目标开关", "备份丢失或被盖 5.4.21 缺 winhttp", "备份丢失或被盖 旧写法的配置",
+               "坏的 winhttp.dll 空目录", "坏的 winhttp.dll 5.4.21", "坏的 winhttp.dll 5.4.23.6", "坏的 winhttp.dll 旧版留在旁边"),
     "incomplete": ("旧助手只写到临时清单就退出", "汉化插件没了，记录还在 Z1", "汉化插件没了，记录还在 Z2", "识别汉化未完成操作并按提示重试"),
     "recover": ("备份暂存后尚未写清单就卸载", "文件被占用 N install", "文件被占用 N uninstall", "临时文件被占用 全新", "另存的位置写不进去"),
     "mutex": ("两个安装器同时跑",),
@@ -216,7 +217,7 @@ def loader_cases(samples, evidence, joint, executables):
             for cause in ("缺件", "全零"):
                 cases.append(check(f"补单后覆盖 {cause} " + target + suffix, run * 2 + install + [install[0]] + remove))
     for f in ("BepInEx.dll", "HarmonyXInterop.dll", "winhttp.dll"):
-        cases.append(check("整套替换中途卸载 " + f, [("N", "install"), ("N", "uninstall")], blocked_at=(0,)))
+        cases.append(check("整套替换中途卸载 " + f, [("N", "install"), ("N", "uninstall"), ("N", "install")] + [("N", "uninstall")] * 3, blocked_at=(0, 3, 4)))
     for phase in ("还原", "移除"):
         for count in (1, 2):
             steps = [("N", "install")] + [("N", "uninstall")] * (count + 1)
@@ -227,7 +228,7 @@ def loader_cases(samples, evidence, joint, executables):
             cases.append(check(f"同版预置关 {owner} {name}", steps))
     for tool in (("N", "Zn") if joint else ("N",)):
         cases.append(check("补件提示和代理 " + tool, [(tool, "install"), (tool, "install"), (tool, "uninstall")] * 3))
-        cases.append(check("整套盖回后按路径核对多份备份 " + tool, [(tool, "install"), (tool, "uninstall")]))
+        cases.append(check("整套盖回后旧备份收进保留目录 " + tool, [(tool, "install"), (tool, "uninstall")] * 2))
         for version in ("x64", "new"):
             steps = [(tool, act) for act in ("install", "check", "install", "uninstall")]
             cases.append(check(f"浏览器下载后使用 {tool} {version}", steps, download=tool))
@@ -276,7 +277,7 @@ def coverage(evidence, results, total, commands, joint, executables):
             required.extend(loader_cases(samples, evidence, joint, executables))
             overlays = [n for n in samples if n.startswith("安装后玩家改装完整旧引导 ")]
             require(len(overlays) == (6 if joint else 1), "没有覆盖后装完整旧引导的所有装卸顺序")
-            required.extend(["第三方组件可用或损坏", *overlays])
+            required.extend(["第三方组件可用或损坏", "换过整套卸完，以后再装再卸", "装好以后 BepInEx.dll 坏了或不见了", *overlays])
             if joint:
                 handover = "两新版完整或残缺旧引导交接"
                 required.append(handover)

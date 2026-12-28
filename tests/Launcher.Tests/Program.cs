@@ -104,8 +104,10 @@ namespace AliceGearAssistant.Launcher.Tests
 
         internal static byte[] Pe(ushort machine)
         {
-            var b = new byte[0x60];
+            var b = new byte[0x200];
+            BitConverter.GetBytes((ushort)0x5A4D).CopyTo(b, 0);
             b[0x3C] = 0x40;
+            BitConverter.GetBytes(0x4550).CopyTo(b, 0x40);
             BitConverter.GetBytes(machine).CopyTo(b, 0x44);
             return b;
         }

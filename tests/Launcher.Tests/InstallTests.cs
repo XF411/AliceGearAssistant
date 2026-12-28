@@ -168,7 +168,6 @@ namespace AliceGearAssistant.Launcher.Tests
                 ("BepInEx 6", "BepInEx 6", () => Put(@"BepInEx\core\BepInEx.Core.dll", "6")),
                 ("别的工具占着 winhttp.dll", "别的 mod 工具", () => { Put("winhttp.dll", "x"); File.WriteAllBytes(At("winhttp.dll"), Program.Pe(0x8664)); }),
                 ("别的工具改了配置", "别的 mod 工具", () => { Put("winhttp.dll", "x"); File.WriteAllBytes(At("winhttp.dll"), Program.Pe(0x8664)); Put("doorstop_config.ini", "[General]\ntarget_assembly = UnityModManager\\UnityModManager.dll\n"); }),
-                ("32 位的 winhttp.dll", "32 位", () => { Put("winhttp.dll", "x"); File.WriteAllBytes(At("winhttp.dll"), Program.Pe(0x14C)); }),
             })
             {
                 Start();
@@ -177,6 +176,16 @@ namespace AliceGearAssistant.Launcher.Tests
                 Refused(what, word, () => f.Install());
                 Check(what + "时什么都不动", Same(Tree(), mine) && f.Conflict() != null);
             }
+
+            // 坏的 winhttp.dll 游戏载入不了：另存以后换成好的，卸载时不放回来
+            Start();
+            File.WriteAllBytes(At("winhttp.dll"), Program.Pe(0x14C));
+            Check("32 位的 winhttp.dll 看得出要修", f.Loader() == LoaderState.Broken && f.Conflict() == null);
+            f.Install();
+            said = f.InstallNotice;
+            f.Remove();
+            Check("32 位的 winhttp.dll 换掉，坏件另存", said.Contains("原来的 winhttp.dll 另存到了 ") && !File.Exists(At("winhttp.dll"))
+                && Directory.GetFiles(At("AliceGear-保留"), "winhttp.dll", SearchOption.AllDirectories).Any(x => File.ReadAllBytes(x).SequenceEqual(Program.Pe(0x14C))), said);
         }
 
         static List<string> Before;

@@ -29,7 +29,7 @@ RUN = A + "runtime/results/20261227-01.json"
 OFF = b"# mine\r\n[General]\r\nenabled=false\r\ntarget_assembly=BepInEx\\core\\BepInEx.Preloader.dll\r\n"
 OFF_OLD = b"[UnityDoorstop]\r\nenabled=false\r\ntargetAssembly=BepInEx\\core\\BepInEx.Preloader.dll\r\n"
 # 允许的拒绝：每种都要写清下一步
-REFUSE = {"错放组件": "另一个组件.*移到游戏目录外.*安装", "游戏开着": "游戏还开着。先关掉", "权限": "没有写入权限", "BepInEx 6": "请先卸掉 BepInEx 6", "32 位": "32 位.*移到别的文件夹", "别的工具": "别的 mod 工具.*卸掉它",
+REFUSE = {"错放组件": "另一个组件.*移到游戏目录外.*安装", "游戏开着": "游戏还开着。先关掉", "权限": "没有写入权限", "BepInEx 6": "请先卸掉 BepInEx 6", "别的工具": "别的 mod 工具.*卸掉它",
           "写不进去": "(正被别的程序占着|写不进去|磁盘满了|读不了).*再", "杀毒": "不见了.*隔离区.*修复", "汉化未完成": "汉化上次没有完成.*没有改动任何文件.*重试", "链接": "是链接.*换回.*再试一次"}
 CASES, TAGS, NEWZH = {}, {}, set()
 work = apps = None
@@ -86,9 +86,10 @@ def switched(config):
 
 
 def pe(machine, extra=b""):
-    b = bytearray(0x60)
-    b[0x3C] = 0x40
-    b[0x44:0x46] = machine.to_bytes(2, "little")
+    """只有文件头和一个空节的 DLL，冒充别家的代理。不会被加载。"""
+    b = bytearray(0x200)
+    b[:2], b[0x3C], b[0x40:0x44] = b"MZ", 0x40, b"PE\0\0"
+    b[0x44:0x46], b[0x46], b[0x54] = machine.to_bytes(2, "little"), 1, 0xF0
     return bytes(b) + extra
 
 
@@ -101,7 +102,7 @@ def junction(path):
 
 
 class Game:
-    missing = ()  # 由缺件用例在安装前记录，汇总行只能计入这些组件
+    missing = ()  # 工具补上的组件，“补上的文件”那句的汇总行只能计入这些
     count = itertools.count()
     plugin = None      # 这次要测的插件的哈希
 
@@ -258,6 +259,9 @@ class Game:
         text = err if key[0] != "Z" else out + err
         after = self.tree()
         origin = {}
+        # 核心已经在的时候，装的几件就是补上的，旧汉化先补的也算。卸载时那句“补上的文件”只数这些
+        if act == "install" and p.returncode == 0 and CORE in before:
+            self.missing = sorted({f for f, h in after.items() if f.startswith("BepInEx/core/") and before.get(f) != h}.union(self.missing))
         if key in self.downloads:
             exe = self.downloads[key]
             need(Path(str(exe) + ":Zone.Identifier").read_bytes() == ZONE, "下载标记丢失")
@@ -728,6 +732,7 @@ for title, prepare in SETUPS.items():
             if not via and "能用" in title:
                 need(all(g.tree().get(f) == h for f, h in original.items()), "能用的 BepInEx 被动了")
             g.play(True), g.run("N"), g.run("N", "uninstall")
+            need(via or "能用" not in title or "保留了现在的" not in g.said[-1], "没动过的 BepInEx 不用提它的配置 " + g.said[-1])
             if via and via[0] == "Z":
                 need(g.run(via, "uninstall") == 0, g.log[-1])
             try:
@@ -934,7 +939,7 @@ def _():
 def notice_groups(g, line, text, before, after, shown):
     """按整夹或同一层列出的数量读回每个位置。归组不能掩盖目录外文件或原件被换掉。"""
     history = re.fullmatch(r"原来的运行记录（(\d+) 份）另存到了 (.+)", line)
-    regular = re.fullmatch(r"(?:原来的 (.+) 另存到了 |保留了现在的 )?(.+)（(\d+) 个文件）", line)
+    regular = re.fullmatch(r"(?:原来的 (.+) 另存到了 |保留了现在的 |放回了安装前的 )?(.+)（(\d+) 个文件）", line)
     if not history and not regular:
         return False
     if history:
@@ -951,11 +956,15 @@ def notice_groups(g, line, text, before, after, shown):
     if source:
         need(folder.startswith(KEPT+"/") and folder.split("/", 2)[-1] == source
              and not source.startswith(KEPT+"/"), "另存文件夹没有保留原相对路径 " + line)
-    matched = []
+    matched, older = [], []
     for name, h in after.items():
         if not name.startswith(folder+"/"):
             continue
-        if not source and folder == "BepInEx/core" and g.missing and name not in g.missing:
+        # 同一个文件夹里，这次放回的和本来就在的各数各的
+        restored = name+".zhcn-backup" in before or before.get(name) != h
+        if not source and f"放回了安装前的 {path}（" in text and restored != line.startswith("放回了安装前的 "):
+            continue
+        if g.missing and name not in g.missing and "不影响使用：\n" + line in text:
             continue
         leaf = name[len(folder)+1:]
         if not history and "/" in leaf:
@@ -967,6 +976,7 @@ def notice_groups(g, line, text, before, after, shown):
             continue
         if source and name in before:
             need(before[name] == h, "目录合并覆盖旧副本 " + name)
+            older.append(name)
             continue
         need(name not in shown and sha(g.read(name)) == h, "合并清单有重复或内容不同 " + name)
         if source:
@@ -975,7 +985,8 @@ def notice_groups(g, line, text, before, after, shown):
             need(old not in after, "运行记录并未整夹移出 " + name)
         shown.add(name)
         matched.append(name)
-    need(count == len(matched) > 0, f"提示数量和原件数量不符 {line} 实有 {len(matched)}")
+    # 以前已经存过同样的，新版汉化说的是那几份在哪
+    need(count == len(matched) > 0 or not matched and count == len(older), f"提示数量和原件数量不符 {line} 实有 {len(matched)}")
     return True
 
 
@@ -1025,6 +1036,12 @@ def notice_paths(g, text, before, after):
         need(any(before.get(n) == h for n in originals)
              or any(p.startswith(KEPT + "/") and p.endswith("/" + originals[-1]) and v == h for p, v in before.items()),
              f"提示的内容与操作前不一致 {line}")
+
+
+def put_back(g, text, name):
+    """提示里说放回了这个文件：单独一行，或者算在它的文件夹那一行里。"""
+    lines, folder = text.splitlines(), str((g.g / name).parent)
+    return "放回了安装前的 " + str(g.g / name) in lines or any(l.startswith("放回了安装前的 " + folder + "（") for l in lines)
 
 
 def reported_backup(g, text):
@@ -1243,7 +1260,6 @@ def _():
     dll = t.read(DLL)
     conflicts = {
         "BepInEx 6": lambda g: g.own("BepInEx/core/BepInEx.Core.dll", "6"),
-        "32 位": lambda g: g.bepinex("x86"),
         "别的工具": lambda g: (g.own(PROXY, pe(0x8664, b"other")), g.own(INI, b"[General]\r\ntarget_assembly = UnityModManager\\UnityModManager.dll\r\n")),
     }
     for (why, prepare), extra in itertools.product(conflicts.items(), (None, "DLL", "A3", "A8")):
@@ -1397,7 +1413,7 @@ def _():
             text = g.run("N", "uninstall")
             need(not g.has(PROXY) and CORE in restored and "BepInEx/core/BepInEx.Preloader.dll" in restored, text)
             for n, raw in restored.items():
-                need(raw == g.read(n) and "放回了安装前的 " + str(g.g / n) in text.splitlines(), f"整套恢复缺少原件或路径 {n}")
+                need(raw == g.read(n) and put_back(g, text, n), f"整套恢复缺少原件或路径 {n}")
         need("说不准" not in "".join(g.said), g.said), g.back(), g.done(clean=False)
 
 
@@ -1626,6 +1642,15 @@ def _():
     text = g.run("N", "uninstall")
     need(len(text.splitlines()) <= 15 and text.count("原来的运行记录（200 份）另存到了 ") == 1
          and "20261228-000.json" not in text, "运行记录的提示太长或数量不对 " + text[:400])
+    g.done()
+    g = Game()      # 有一份被占着，分两次才移完，两处都要说到
+    g.run("N")
+    for i in range(20):
+        g.own(A + f"runtime/results/20261228-{i:03}.json", json.dumps({"round":i}))
+    blocked(g, A + "runtime/results/20261228-010.json", "uninstall")
+    time.sleep(1.1)
+    text = g.run("N", "uninstall")
+    need("原来的运行记录（" in text and "以前另存过的文件在 " + str(g.g / KEPT) in text, "只说了后一批在哪 " + text)
     g.done()
 
 
@@ -2275,24 +2300,35 @@ for issue,version,(order,remove) in itertools.product(("停用","补齐","换代
         preinstalled_order(version, issue, order, remove)
 
 
+def beside(g):
+    """旁边的安装前备份。"""
+    return {p: h for p, h in g.tree().items() if p.endswith(".zhcn-backup")}
+
+
 for installer in (("N", "Zn") if HAS_ZN else ("N",)):
-    @case("整套盖回后按路径核对多份备份 " + installer, "preinstalled")
+    @case("整套盖回后旧备份收进保留目录 " + installer, "preinstalled")
     def _(installer=installer):
-        g = Game()
-        g.bepinex("x64", PROXY)
-        g.run(installer)
-        original = loader("x64")
-        saved = {p+".zhcn-backup": b for p,b in original.items() if g.has(p+".zhcn-backup")}
-        need(len(saved) > 5 and g.read(CORE) == loader()[CORE], "没有形成整套临时替换")
-        g.bepinex("x64")
-        g.run(installer, "uninstall")
-        lines = g.said[-1].splitlines()
-        need("游戏里的 BepInEx 已经换过，没有动它" in lines and f"等 {len(saved)} 个" in lines, "未说明完整备份数量 " + g.said[-1])
-        shown = [p for p in saved if str(g.g / p) in lines]
-        need(len(shown) == 5, "未列出前五份备份的完整路径")
-        need(all(g.read(p) == b for p,b in {**original, **saved}.items()), "覆盖后卸载动了现件或备份")
-        need(not g.has(DLL) and not g.has(Z+"AliceGearZhCN.dll"), "还有可加载的工具插件")
-        g.kept()
+        for edited in (False, True):
+            g = Game()
+            g.bepinex("x64", PROXY)
+            g.own(CFG+".zhcn-backup", "更早留下的设置")
+            g.run(installer)
+            original = loader("x64")
+            saved = beside(g)
+            need(len(saved) > 5 and g.read(CORE) == loader()[CORE], "没有形成整套临时替换")
+            g.bepinex("x64")
+            if edited:
+                g.own(INI, original[INI] + b"# mine\r\n")
+            now = {p: g.read(p) for p in original}
+            g.run(installer, "uninstall")
+            text = g.said[-1]
+            # 重新解压的和安装前一模一样时，分不出换没换过，两句都对。汉化只比核心一件
+            need("游戏里的 BepInEx 已经换过，没有动它" in text or (not edited or installer == "Zn") and "BepInEx 是你自己装的，留着没动" in text, "没说清 BepInEx 留着 " + text)
+            need(not beside(g) and ".zhcn-backup" not in text and str(g.g / KEPT) in text, "旧备份还在旁边，或没说收到哪里 " + text)
+            need(all(any(p.startswith(KEPT+"/") and p.endswith("/"+n[:-12]) and v == h for p, v in g.tree().items()) for n, h in saved.items()), "旧备份没有全部收进保留目录")
+            need(all(g.read(p) == b for p, b in now.items()), "卸载动了玩家盖上去的整套")
+            need(not g.has(DLL) and not g.has(Z+"AliceGearZhCN.dll"), "还有可加载的工具插件")
+            g.kept()
 
 SHORT = OFF_OLD.replace(b"false", b"true")
 PRELOAD = "BepInEx/core/BepInEx.Preloader.dll"
@@ -2457,6 +2493,183 @@ for broken, (order, remove) in itertools.product(SHARED, orders):
             verify_user_loader(g, {**old, broken:bad})
 
 
+def blocked(g, path, act, times=1):
+    """占住一个文件点几次，每次都该说清是哪个被占着。"""
+    for _ in range(times):
+        lock = Hold(g.path(path), share=1)
+        try:
+            text = g.run("N", act, refuse="写不进去")
+        finally:
+            held = lock.end()
+        need(held and path.replace("/", "\\") in text, "未占住或没说清 " + path)
+
+
+def closed(which):
+    """官方那套，只是把开关关了。"""
+    files = loader(which).copy()
+    files[INI], n = re.subn(rb"(?im)^([ \t]*enabled[ \t]*=[ \t]*)true\b", rb"\g<1>false", files[INI])
+    need(n == 1, "夹具中未找到唯一的启用开关")
+    return files
+
+
+def untouched(g, files, why):
+    changed = [n for n, b in files.items() if g.read(n) != b]
+    need(not changed, f"{why}，变了 {changed}\n" + "\n".join(g.log))
+
+
+@case("换过整套卸完，以后再装再卸", "preinstalled", "recover")
+def _():
+    # 旧备份留在旁边的话，第二轮卸载会把最早那套残缺的换回来
+    for swapped in (True, False):
+        g = Game()
+        g.bepinex("x64", PROXY)
+        if swapped:
+            g.run("N"), g.bepinex("x64"), g.run("N", "uninstall")
+        else:
+            blocked(g, CORE, "install"), g.run("N", "uninstall")
+        g.bepinex()
+        for _ in range(2):
+            g.run("N"), g.play(), g.run("N", "uninstall")
+            untouched(g, loader(), f"后来换上的整套被动了，之前换过 {swapped}")
+        need(not beside(g), "还有旧备份在旁边")
+        g.kept()
+
+
+@case("旧汉化还在时盖过整套再卸助手", "older")
+def _():
+    # 旧汉化卸载时按清单全删，玩家盖上去的整套和改过的设置要先有副本
+    for z, zfirst in itertools.product(("Z1", "Z2"), (True, False)):
+        g = Game()
+        for k in ((z, "N") if zfirst else ("N", z)):
+            g.run(k), g.play()
+        g.bepinex("x64"), g.own(CFG, f"# 我改的设置 {z}")
+        g.run("N", "uninstall"), need(g.run(z, "uninstall") == 0, g.log[-1]), g.kept()
+
+
+@case("装好以后 BepInEx.dll 坏了或不见了", "preinstalled", "recover")
+def _():
+    good = loader()[CORE]
+    zero = bytes(len(good))
+    rows = [(CORE, whole, False, bad) for whole in (False, True) for bad in (None, b"", zero, good[:len(good) // 2])]
+    rows += [(CORE, whole, True, bad) for whole in (False, True) for bad in (None, zero)] + [(SHARED[0], True, False, zero)]
+    for path, whole, held, bad in rows:
+        g = Game()
+        before = loader("x64").copy() if whole else {INI: OFF}
+        before.pop(PROXY, None)
+        for n, b in before.items():
+            g.own(n, b)
+        g.run("N"), g.play(), g.drop(path)
+        if bad is not None:
+            g.own(path, bad)
+        blocked(g, INI, "uninstall") if held else None
+        text = g.run("N", "uninstall")
+        untouched(g, before, f"原件没放回，原来就有整套 {whole}，占过配置 {held}")
+        need(not [n for n in loader() if n not in before and g.has(n)] and not beside(g), "工具放的没收走 " + text)
+        need("已经换过" not in text and "你自己装的" not in text, "坏件不算玩家换的 " + text)
+        need(bad is None or held or f"原来的 {Path(path)} 另存到了 " in text, "没说坏件在哪 " + text)
+        g.kept()
+
+
+@case("玩家自己的 BepInEx.dll 后来不见了", "preinstalled")
+def _():
+    for which in ("x64", "new"):
+        g = Game()
+        g.bepinex(which), g.run("N"), g.drop(CORE)
+        g.mine = {h: n for h, n in g.mine.items() if n != CORE}
+        text = g.run("N", "uninstall")
+        untouched(g, {n: b for n, b in loader(which).items() if n != CORE}, "别的组件是玩家的")
+        need("也删掉了" not in text and "留着没动" in text, text), g.kept()
+
+
+@case("玩家的 BepInEx 关着又缺代理，卸载时占住配置", "recover")
+def _():
+    for count in (0, 1, 2):
+        g = Game()
+        before = closed("new")
+        del before[PROXY]
+        for n, b in before.items():
+            g.own(n, b)
+        g.run("N"), blocked(g, INI, "uninstall", count)
+        text = g.run("N", "uninstall")
+        untouched(g, before, f"占住 {count} 次后没还原")
+        need(not g.has(PROXY) and not beside(g) and "安装时补上的 winhttp.dll 已经收走，这套 BepInEx 现在不会启动" in text, text), g.kept()
+    g = Game()
+    g.bepinex("x64", INI), g.run("N")
+    text = g.run("N", "uninstall")
+    need(not g.has(INI) and "安装时补上的 doorstop_config.ini 已经收走" in text, text), g.back(), g.kept()
+
+
+@case("卸载提示不刷屏", "edited")
+def _():
+    other = "BepInEx/plugins/Other/other.dll"
+    for plugin, cover in itertools.product((False, True), repeat=2):
+        g = Game()
+        g.bepinex("x64", PROXY), g.run("N"), g.play()
+        g.own(other, "别的插件") if plugin else None
+        if cover:
+            g.bepinex("x64"), g.own(INI, loader("x64")[INI] + b"# mine\r\n")
+        text = g.run("N", "uninstall")
+        need(len(text.splitlines()) <= 13, f"{len(text.splitlines())} 行 " + text)
+        need(bool(beside(g)) == plugin and ("等 " in text) == plugin, "别的插件还在用才留在旁边，只列前 5 个 " + text)
+        need(plugin or cover or put_back(g, text, "BepInEx/core/0Harmony.dll") and put_back(g, text, CORE), text)
+        g.kept()
+    if not HAS_ZN:
+        return
+    g = Game()      # 汉化先换下的六份坏组件，由助手收尾
+    names = ["BepInEx/core/" + n + ".dll" for n in ("MonoMod.Utils", "Mono.Cecil", "Mono.Cecil.Mdb", "Mono.Cecil.Pdb", "Mono.Cecil.Rocks", "MonoMod.RuntimeDetour")]
+    g.bepinex("new", *names)
+    for n in names:
+        g.own(n, bytes(99))
+    g.run("Zn"), g.run("N"), g.run("Zn", "uninstall")
+    left, text = beside(g), g.run("N", "uninstall")
+    need(len(left) <= 5 or f"等 {len(left)} 个" in text and sum(str(g.g / n) in text.splitlines() for n in left) == 5, text), g.kept()
+
+
+def bad_proxies():
+    good = loader()[PROXY]
+    return {"空的": b"", "一个字节": b"\0", "全零": bytes(len(good)), "一半": good[:len(good) // 2], "七成": good[:len(good) * 7 // 10],
+            "少一个字节": good[:-1], "32 位": loader("x86")[PROXY]}
+
+
+def bad_saved(g, text, bad):
+    """坏的 winhttp.dll 不在游戏目录里，按提示的路径读得到。"""
+    shown = re.findall(r"(?m)^原来的 winhttp\.dll 另存到了 (.+)$", text)
+    need(PROXY + ".zhcn-backup" not in g.tree() and any(g.read(Path(f).relative_to(g.g).as_posix()) == bad for f in shown), "没说坏的 winhttp.dll 在哪 " + text)
+
+
+for which in (None, "x64", "new"):
+    @case("坏的 winhttp.dll " + {None: "空目录", "x64": "5.4.21", "new": "5.4.23.6"}[which], "config", "recover")
+    def _(which=which):
+        own = loader(which) if which else {}
+        rest = {n: b for n, b in own.items() if n != PROXY}
+        for (title, bad), later in itertools.product(bad_proxies().items(), (False, True)):
+            g = Game()
+            for n, b in own.items():
+                g.own(n, b)
+            if later:
+                g.run("N"), g.own(PROXY, bad)
+            else:
+                g.own(PROXY, bad), bad_saved(g, g.run("N"), bad)
+            text = g.run("N", "uninstall")
+            need(not g.has(PROXY), f"{title}，装好以后才坏 {later}：游戏目录里还有 winhttp.dll")
+            bad_saved(g, text, bad) if later else None
+            untouched(g, rest, f"{title}，装好以后才坏 {later}")
+            need(which or not g.has(CORE), "引导没收走"), g.kept()
+
+
+@case("坏的 winhttp.dll 旧版留在旁边", "config", "older")
+def _():
+    # beta.8 会把空的当原件留在旁边，后来的汉化也会接着登记
+    for z, again in itertools.product((None, "Z1", "Z2"), (False, True)):
+        g = Game()
+        g.own(PROXY, b""), g.run("A8"), need(g.read(PROXY + ".zhcn-backup") == b"", "没造出旧备份")
+        need(z is None or g.run(z) == 0, g.log[-1])
+        text = (g.run("N") if again else "") + "\n" + g.run("N", "uninstall")
+        bad_saved(g, text, b""), need("备份不见了" not in text, text)
+        need(z is None or g.run(z, "uninstall") == 0, g.log[-1])
+        need(not g.has(PROXY) and not g.has(CORE), "坏件被放回，或引导没收走"), g.kept()
+
+
 for held in (CORE, "BepInEx/core/HarmonyXInterop.dll", PROXY):
     @case("整套替换中途卸载 " + held.split("/")[-1], "recover")
     def _(held=held):
@@ -2476,9 +2689,15 @@ for held in (CORE, "BepInEx/core/HarmonyXInterop.dll", PROXY):
         if held == PROXY:
             need(g.read(CORE) == loader()[CORE] and g.read(INI) == loader()[INI] and g.read(PROXY) == original[PROXY],
                  "未停在代理替换前")
-        g.run("N", "uninstall")
+        text = g.run("N", "uninstall")
+        need(("BepInEx 是你自己装的，留着没动" in text) == (held == CORE) and "已经换过" not in text and not beside(g), "没换成就卸，不该说换过或留下备份 " + text)
         need(all(g.read(n) == data for n, data in original.items()), "取消安装后没能放回全部原件")
         need(not [p for p in loader() if p not in original and g.has(p)], "卸载留下了新组件")
+        verify_user_loader(g, original)
+        # 装全了再卸，占住最后放回的核心和插件。先放回的原件里有坏的，重试时不能当成装上去的坏件又收走
+        g.run("N"), blocked(g, CORE, "uninstall"), blocked(g, DLL, "uninstall")
+        text = g.run("N", "uninstall")
+        untouched(g, original, "重试以后原件不全"), need("安装前的 BepInEx 已经放回去了" in text and not beside(g), text)
         verify_user_loader(g, original)
 
 
@@ -2769,6 +2988,9 @@ if HAS_ZN:
         notice = g.run("N", "uninstall")
         need(reported_backup(g, notice) and g.read(INI) == loader()[INI] and g.read(INI + ".zhcn-backup") == OFF_OLD,
              "旧启动配置和当前可用配置没有按提示分别保留")
+        bad_saved(g, notice, b"x" * 99), need(not g.has(PROXY), "助手没有移走坏的代理")
+        # 助手移走以后又坏了，汉化自己遇到时拒绝，由玩家移走再重试
+        g.put(PROXY, b"x" * 99)
         g.zh_retry("uninstall", PROXY)
         g.back(*(n for n in g.mine.values() if n != INI))
         need(g.read(INI) == loader()[INI] and g.read(INI + ".zhcn-backup") == OFF_OLD, "重试动了配置或原件")
