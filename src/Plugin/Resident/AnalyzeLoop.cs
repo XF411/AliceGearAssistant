@@ -15,8 +15,8 @@ namespace AliceGearAssistant
         public Func<ShellStock> Look = () => new ShellStock();
         /// <summary>现在为什么不能动手（不在主页、有窗口、有引导），能动手就返回 null。会扫场景，所以别的条件都满足了才问。参数：解析窗是不是上次没做完留下的。</summary>
         public Func<bool, string> NotNow = _ => null;
-        /// <summary>开窗放一批再关窗。参数同上。</summary>
-        public Func<TaskContext, bool, IEnumerator> Work;
+        /// <summary>处理一批。两个开关依次表示上次可能留着解析窗、只收窗不再放入。</summary>
+        public Func<TaskContext, bool, bool, IEnumerator> Work;
         public Func<TaskEnd> Trouble = () => null;
         public Func<long?> ReadGem = () => null;
         public Action Cleanup = () => { };
@@ -68,9 +68,10 @@ namespace AliceGearAssistant
             if (!LoggedIn()) { leftOpen = false; Say(ResidentState.Waiting, "进游戏后自动开始"); return; }
             if (now < resumeAt) { Say(resumeState, resumeWhy); return; }
             var stock = Look();
-            if (stock.Shells == 0) { Say(ResidentState.Waiting, "没有贝壳，有了会接着放"); return; }
-            if (stock.Empty == 0) { Say(ResidentState.Waiting, $"还有 {stock.Shells} 个贝壳，约 {ShellStock.Left(stock.Wait)}后有空槽"); return; }
-            if (stock.Empty == null && now < blindUntil) { Say(ResidentState.Waiting, "过一阵再开窗看有没有空槽"); return; }
+            var closeOnly = stock.Shells == 0 || stock.Empty == 0 || stock.Empty == null && now < blindUntil;
+            if (!leftOpen && stock.Shells == 0) { Say(ResidentState.Waiting, "没有贝壳，有了会接着放"); return; }
+            if (!leftOpen && stock.Empty == 0) { Say(ResidentState.Waiting, $"还有 {stock.Shells} 个贝壳，约 {ShellStock.Left(stock.Wait)}后有空槽"); return; }
+            if (!leftOpen && closeOnly) { Say(ResidentState.Waiting, "过一阵再开窗看有没有空槽"); return; }
             if (playing) { Say(ResidentState.Paused, "你在操作，停手 10 秒后继续"); return; }
             why = NotNow(leftOpen);
             if (why != null) { Say(ResidentState.Waiting, why); return; }
@@ -78,9 +79,9 @@ namespace AliceGearAssistant
             ctx = new TaskContext(task, new Round(), null, "循环解析");
             guard = new GemGuard();
             deadline = now + WorkSeconds;
-            flow = new Flow(Work(ctx, leftOpen));
+            flow = new Flow(Work(ctx, leftOpen, closeOnly));
             leftOpen = true;
-            Say(ResidentState.Working, "放贝壳");
+            Say(ResidentState.Working, closeOnly ? "收起解析窗" : "放贝壳");
         }
 
         void Step(double now, bool dailyBusy, bool pressed)

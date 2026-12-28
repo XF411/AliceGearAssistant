@@ -31,7 +31,7 @@ namespace AliceGearAssistant
         HttpServer server;
         string runtime;
         List<object> selfCheck;
-        double quitAt = double.MaxValue;
+        QuitGate quit;
 
         void Awake()
         {
@@ -57,12 +57,14 @@ namespace AliceGearAssistant
                 Finished = Save,
             };
             resident = StartResident();
+            quit = new QuitGate(() => runner.Busy, () => GameState.Api.Ok,
+                () => GameState.Battle != null, () => GameState.PageName);
             var api = new Api(runner)
             {
                 Resident = resident,
                 Where = () => GameState.Api.Ok ? (GameState.PageName, GameState.Scene, GameState.LoggedIn) : ("", GameState.Scene, false),
                 SelfCheck = () => selfCheck,
-                Quit = () => quitAt = Clock.Now + 0.5,
+                Quit = () => quit.Request(Clock.Now),
             };
             server = new HttpServer(r => main.Run(() => api.Handle(r)));
             server.Start();
@@ -82,7 +84,7 @@ namespace AliceGearAssistant
             assist.Tick(Clock.Now, runner.Busy, player.Toggled, player.Clicked);
             hint.Show(assist.Hint(Clock.Now));
             runner.Tick(Clock.Now);
-            if (Clock.Now >= quitAt) { quitAt = double.MaxValue; Log.Info("退出游戏"); Application.Quit(); }
+            if (quit.Tick(Clock.Now)) { Log.Info("退出游戏"); Application.Quit(); }
         }
 
         /// <summary>
@@ -111,6 +113,7 @@ namespace AliceGearAssistant
                 Supported = () => BattleAssist.Allowed(Combat.QuestKind, Combat.Online, Combat.Commander),
                 CanAct = () => Combat.CanAct,
                 Held = () => Combat.Held,
+                FailedWindow = () => Combat.Failed != null,
                 Turns = turn => Combat.Turn(turn, single: true),
                 Trouble = Pregame.ErrorDialog,
                 ReadGem = Gem,

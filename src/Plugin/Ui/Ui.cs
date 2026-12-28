@@ -144,28 +144,9 @@ namespace AliceGearAssistant
             Runner.ThrowIfStopping();
             var hit = TopAt(from);
             if (hit) Guard(hit.transform);
-            InputPatch.InstallOverride();
-            try
-            {
-                VirtualPointer.Move(from);
-                for (var i = 0; i < 3; i++) yield return null;
-                if (!SameThing(TopAt(from), hit) || still?.Invoke() == false) yield break;
-                VirtualPointer.Press();
-                yield return null;
-                yield return null;
-                var start = Clock.Now;
-                while (Clock.Now - start < seconds)
-                {
-                    VirtualPointer.Move(Vector2.Lerp(from, to, (float)((Clock.Now - start) / seconds)));
-                    yield return null;
-                }
-                VirtualPointer.Move(to);
-                yield return holdEnd;
-            }
-            finally { VirtualPointer.Off(); }
-            yield return null;
-            yield return null;
-            yield return null;
+            // 仅战斗横移传入检查。按下前核对能否出手，按住期间只在暂停或弹窗时提前松手，不改变正常横移。
+            yield return PointerGesture.Drag(from, to, seconds, holdEnd, () => SameThing(TopAt(from), hit) && still?.Invoke() != false,
+                still == null ? null : (Func<bool>)(() => !Combat.Held), InputPatch.InstallOverride);
         }
 
         /// <summary>
@@ -184,21 +165,7 @@ namespace AliceGearAssistant
         /// <summary>按下前先让指针停 3 帧，再确认一次没被挡住。</summary>
         static IEnumerator PressAt(Vector2 point, float hold, Func<bool> stillOk, Action pressed)
         {
-            InputPatch.InstallOverride();
-            try
-            {
-                VirtualPointer.Move(point);
-                for (var i = 0; i < 3; i++) yield return null;
-                if (!stillOk()) yield break;
-                InputPatch.InstallOverride();
-                VirtualPointer.Press();
-                pressed();
-                yield return null;
-                yield return null;
-                yield return hold;
-            }
-            finally { VirtualPointer.Off(); }
-            for (var i = 0; i < 3; i++) yield return null;
+            yield return PointerGesture.PressAt(point, hold, stillOk, pressed, InputPatch.InstallOverride);
         }
 
         // ───── 等待 ─────

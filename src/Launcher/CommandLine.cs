@@ -45,7 +45,7 @@ namespace AliceGearAssistant.Launcher
             string command = null, tasks = null;
             bool exit = false, share = false;
             string note = null;
-            var settings = LoadSettings();
+            string game = null;
             for (var i = 0; i < args.Length; i++)
             {
                 var hasValue = i + 1 < args.Length && !args[i + 1].StartsWith("--");
@@ -57,8 +57,8 @@ namespace AliceGearAssistant.Launcher
                     case "--share": share = true; break;      // 测试用：普通权限下也放开几处写入权限，见 Installer.Share
                     case "--note" when hasValue: note = Program.NotePath(args[++i]); break;      // 仅接收本次结果的随机标识
                     case "--game" when hasValue:
-                        settings.GameDir = args[++i];
-                        if (settings.GameDir.IndexOfAny(Path.GetInvalidPathChars()) < 0 && !string.IsNullOrWhiteSpace(settings.GameDir)) break;
+                        game = args[++i];
+                        if (game.IndexOfAny(Path.GetInvalidPathChars()) < 0 && !string.IsNullOrWhiteSpace(game)) break;
                         Console.Error.WriteLine("游戏目录参数无效，请去掉路径末尾的反斜杠，再核对引号");
                         return RunReport.BadArguments;
                     default: Console.Error.WriteLine("不认识的参数：" + args[i] + "\n" + Help); return RunReport.BadArguments;
@@ -91,6 +91,13 @@ namespace AliceGearAssistant.Launcher
                 Console.WriteLine(piped ? Regex.Replace(json, "[^\x00-\x7f]", m => "\\u" + ((int)m.Value[0]).ToString("x4")) : json);
             }
 
+            // 显式指定目录的安装、检查、卸载不依赖任务设置。运行日常则始终要能读取原设置。
+            Settings settings;
+            try { settings = command == "run" || game == null && command != "help" ? Settings.Load() : new Settings(); }
+            catch (UserError e) { return Refuse(e.Message); }
+            if (settings.RecoveryNotice != null) Report(settings.RecoveryNotice);
+            if (game != null) settings.GameDir = game;
+
             switch (command)
             {
                 case "run":
@@ -113,12 +120,6 @@ namespace AliceGearAssistant.Launcher
                 case "help": Console.WriteLine(Help); return 0;
                 default: Console.Error.WriteLine(Help); return RunReport.BadArguments;
             }
-        }
-
-        static Settings LoadSettings()
-        {
-            try { return Settings.Load(); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return new Settings(); }
         }
 
         static async Task<RunReport> RunTasks(Settings settings, string tasks, bool exit)

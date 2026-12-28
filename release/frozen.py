@@ -59,7 +59,7 @@ def seal(a):
     directory = a.seal.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     root = ROOT.parent
-    sources = {"tests/"+n:root/"tests"/n for n in ("upgrade.py", "gate_checks.py", "simple.py", "upgrade-cases.json")}
+    sources = {"tests/"+n:root/"tests"/n for n in ("upgrade.py", "gate_checks.py", "simple.py", "upgrade-cases.json", "partial-roots.json")}
     for name in ("release/known-files.py", "src/Launcher/known-files.txt"):
         sources[name] = root/name
     sources["lib/"+LOADER] = root/"lib"/LOADER
@@ -192,7 +192,7 @@ def verify(a):
         (a.evidence/"embedded.json").write_text(json.dumps(embedded,indent=2),encoding="utf8")
         (a.evidence/"frozen.json").write_text(json.dumps(dict(commit=data["commit"], manifest=a.hash, script=sha(Path(__file__)),
             entry=sha(ROOT/"联合复核.ps1"), zh=a.sha256, historyOnly=a.history_only, candidate=sha(candidate),
-            cases=sha(work/"tests/upgrade-cases.json"), table=sha(table), results=sha(a.evidence/"result.json"),
+            cases=sha(work/"tests/upgrade-cases.json"), partial=sha(work/"tests/partial-roots.json"), table=sha(table), results=sha(a.evidence/"result.json"),
             embedded=sha(a.evidence/"embedded.json"), coverage=sha(index), history=sha(inventory)),indent=2),encoding="utf8")
 
 

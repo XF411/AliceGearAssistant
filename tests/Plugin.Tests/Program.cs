@@ -154,7 +154,19 @@ namespace AliceGearAssistant.Tests
             VirtualPointer.Move(new Vector2(1, 1));
             frame++;
             Check("能再次使用", Now() == "开---" && VirtualPointer.Position == new Vector2(1, 1));
+            VirtualPointer.Press();
+            frame++;
             VirtualPointer.Off();
+            Check("刚按下就收尾，不能吞掉本帧按下", Now() == "开按下-");
+            frame++;
+            VirtualPointer.Move(new Vector2(2, 2));
+            Check("松开的帧开始下一次移动，仍能读到松开", Now() == "开--起");
+            frame++;
+            Check("接着移动不重复发松开", Now() == "开---");
+            VirtualPointer.Press();
+            VirtualPointer.Off();
+            frame++;
+            Check("当帧内取消尚未生效的按下，不虚发按键", Now() == "开---");
             frame += 10;
         }
 
@@ -343,6 +355,7 @@ namespace AliceGearAssistant.Tests
             Check("联机进度读得懂才打", Readable(5, 2, 0) && Readable(5, 5, 0) && Readable(5, 0, 1) && Readable(5, 0, 2));
             Check("条件变了、没读到、状态和次数矛盾都不打", !Readable(3, 2, 0) && !Readable(5, 0, 0) && !Readable(5, 2, 1) && !Readable(5, 6, 0) && !PrivateMultiTask.Readable(null));
             MultiPlanTests.Run(Check);
+            GestureTests.Run(Check);
             ResidentTests.Run(Check);
             Check("确认仅 ID 单人房主", PrivateMultiTask.Safe(2, false, false, true, 1));
             Check("公开和好友房间都不打", !PrivateMultiTask.Safe(0, false, false, true, 1)
@@ -476,6 +489,24 @@ namespace AliceGearAssistant.Tests
             status = (Dictionary<string, object>)Json.Parse(Http("GET", "/status").body);
             Check("停下来了", (string)status["state"] == "idle" && ((List<object>)status["results"]).Count == 2);
             Check("空闲时退出", Http("POST", "/quit").status == 200 && quit == 1);
+            var flags = new HashSet<string>();
+            var gate = new QuitGate(() => flags.Contains("busy"), () => !flags.Contains("unknown"),
+                () => flags.Contains("error") ? throw new InvalidOperationException("读不到战斗") : flags.Contains("battle"),
+                () => flags.Contains("room") ? "Pages.BattleRoom.Wait" : "Home");
+            api.Quit = () => gate.Request(1);
+            foreach (var reason in new[] { "battle", "room", "busy", "unknown", "error" })
+            {
+                flags.Add(reason);
+                Check("请求时不安全就拒绝退出 " + reason, Http("POST", "/quit").status == 409);
+                flags.Clear();
+                Check("拒绝后不保留退出请求 " + reason, !gate.Tick(2));
+                Check("安全时受理退出请求 " + reason, Http("POST", "/quit").status == 200 && !gate.Tick(1.49));
+                flags.Add(reason);
+                Check("退出前重新检查 " + reason, !gate.Tick(1.5));
+                flags.Clear();
+                Check("后来恢复安全不补退 " + reason, !gate.Tick(2));
+            }
+            Check("安全退出一次", Http("POST", "/quit").status == 200 && !gate.Tick(1.49) && gate.Tick(1.5) && !gate.Tick(2));
 
             var log = (Dictionary<string, object>)Json.Parse(Http("GET", "/log?after=0").body);
             var next = (double)log["next"];

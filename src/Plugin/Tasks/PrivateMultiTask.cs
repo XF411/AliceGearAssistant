@@ -127,7 +127,7 @@ namespace AliceGearAssistant
             int left = 0;
             uint room = 0;
             yield return ReadLeft(ctx, n => left = n);
-            if (left == 0) { ctx.Finish(Outcome.Nothing, "联机 5/5，今天已经够了"); yield break; }
+            if (MultiPlan.AlreadyDone(left, window.NewDay)) { ctx.Finish(Outcome.Nothing, "联机 5/5，今天已经够了"); yield break; }
             var plan = new MultiPlan(left);
             ctx.Undo = () => Undo(ctx, room);
             while (true)

@@ -53,7 +53,7 @@ def main():
         app = src/"tests/Launcher.Tests/bin/Release/net48"
         runner = app/"Launcher.Tests.exe"
         run("plugin", plugin/"Plugin.Tests.exe", "--game-types", args.game_types.resolve())
-        for suite in ("logic","folder","install","wire","offline-cli"):
+        for suite in ("logic","folder","install","wire","offline-cli","exit-guard"):
             run(suite, runner, "--only", suite, "--work", src/("test-"+suite))
         resources = json.loads(run("embedded",runner,"--only","embedded"))
         expected = {"version":args.version, "exe":sha(app/"AliceGearAssistant.exe"),

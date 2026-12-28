@@ -74,9 +74,19 @@ namespace AliceGearAssistant
         }
 
         /// <summary>常驻循环放一批：先收掉上次留下的窗，再照日常那样放。</summary>
-        public static IEnumerator Again(TaskContext ctx, bool leftOpen)
+        public static IEnumerator Again(TaskContext ctx, bool leftOpen, bool closeOnly)
         {
-            if (leftOpen) yield return Windows.CloseAll();
+            if (leftOpen)
+            {
+                // 从判定到动手之间可能又来了别的窗口。只收解析自己的窗口，不顺手关掉下面的窗。
+                while (Windows.Top()?.BodyType?.StartsWith("Pages.Frame.HomeTop.AnalyzeWin.", StringComparison.Ordinal) == true)
+                    yield return Windows.CloseTop();
+                if (closeOnly || Windows.Top() != null)
+                {
+                    ctx.Finish(Outcome.Done, "已结束上一次解析");
+                    yield break;
+                }
+            }
             yield return new AnalyzeTask().Run(ctx);
         }
 

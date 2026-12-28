@@ -16,7 +16,7 @@ namespace AliceGearAssistant.FakeGame
         {
             Unavailable = () => Read("blocked"),
             Look = () => new ShellStock { Shells = 3, Empty = Read("shell") == null ? 0 : 1, Wait = 2400 },
-            Work = (ctx, leftOpen) => Place(ctx),
+            Work = (ctx, leftOpen, closeOnly) => Place(ctx),
             ReadGem = () => 1500,
         };
         static readonly object battle = new object();

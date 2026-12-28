@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -34,8 +35,27 @@ namespace AliceGearAssistant.Launcher.Tests
                 }
                 Test("--check", "--game", root);
                 Test("--install", "--game", root);
+                var mainEntry = typeof(CommandLine).Assembly.EntryPoint;
+                var path = Path.Combine(Settings.LocalDir, "settings.json");
+                var initial = File.ReadAllText(path);
+                using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    var args = new[] { "--run", "inbox", "--exit", "--game", root };
+                    var result = (int)mainEntry.Invoke(null, new object[] { args });
+                    Program.Check("设置被占用时命令行也不能用默认配置开跑", result == RunReport.NotStarted && GameProcess.Find(root) == 0
+                        && !File.Exists(Path.Combine(root, "quit.log")) && requests == 0, result.ToString());
+                    Test("--check", "--game", root);
+                }
+                Program.Check("拒绝后设置未变", File.ReadAllText(path) == initial);
                 Test("--run", "analyze_loop,inbox,free_gacha", "--exit", "--game", root);
                 Program.Check("命令行结束的是本次启动的无窗口夹具", GameProcess.Find(root) == 0);
+                var damaged = File.ReadAllBytes(path);
+                File.WriteAllText(path, "{设置有误");
+                Test("--run", "inbox", "--exit", "--game", root);
+                Program.Check("损坏时命令行仍可运行，留下原件且不联网", Directory.GetFiles(Settings.LocalDir, "settings.json*.bad")
+                    .Any(f => File.ReadAllText(f) == "{设置有误")
+                    && requests == 0 && GameProcess.Find(root) == 0);
+                File.WriteAllBytes(path, damaged);
                 Test("--uninstall", "--game", root);
                 Test("--help");
                 Thread.Sleep(200);

@@ -90,9 +90,11 @@ namespace AliceGearAssistant.Launcher
         /// <summary>只剩一部分，不知道是谁放的。要补全引导，先另存没有归属的部分。</summary>
         void Doubt()
         {
-            if (Theirs()) return;
+            // 核心、预装原件和另存副本都吻合，能确认是上次替其他插件留下的整套替换件。
+            if (Theirs() || ReplacedSet()) return;
             var unsure = LoaderFiles.Keys.Where(f => Filled(f) && !Claimed(f) && !Has(f + Backup) && !IsBack(f)).ToList();
-            if (!unsure.Any(f => f.StartsWith("BepInEx"))) return;
+            // 也可能只剩游戏根目录的官方代理、启动配置或说明。它们的字节和内嵌件相同，仍不能据此认领。
+            if (!unsure.Any(f => f.StartsWith("BepInEx", StringComparison.OrdinalIgnoreCase) || Ours(f))) return;
             foreach (var f in unsure) Save(f);
             notes.Add("BepInEx 或安装记录不完整，说不准是不是你自己装的，先另存了一份");
         }
@@ -266,6 +268,8 @@ namespace AliceGearAssistant.Launcher
             foreach (var f in LoaderFiles.Keys.Concat(new[] { PluginDll, Record, Record + Copy, ZhRecord, ZhRecord + Copy }))
                 foreach (var tmp in new[] { f + Fresh, f + Backup + Fresh })
                     if (Has(tmp)) Take(tmp);
+            // 旧助手卸载中断时，汉化还会等这份待移交记录。另存原字节，不从未提交的清单认领文件。
+            if (Has(ZhRecord + ".aga-next")) Take(ZhRecord + ".aga-next");
             // 旧助手的手装插件备份只另存，不重新启用另一个版本。
             if (Has(PluginDll + Backup)) Take(PluginDll + Backup, PluginDll);
             // 备份丢失或被改：只认以前登记的摘要，找不到原件就保留当前文件并告知原因。
@@ -312,7 +316,7 @@ namespace AliceGearAssistant.Launcher
                 : Filled(f) && Known(f, Bytes(f)) && !IsBack(f) && (!theirs || In(mended, f))).ToList<object>();
             var originals = Originals();
             // 旧汉化有时把工具生成的默认配置再备份一遍。只有原件和现有内容都能核实才去掉重复项。
-            if (!theirs && Read(ZhRecord).Get("Preserve") == null)
+            if (!theirs && IsLegacyChinese && Read(ZhRecord).Get("Preserve") == null)
                 foreach (var f in new[] { Proxy, Config }.Where(f => Has(f + Backup) && In(Names(ZhRecord, "Backup"), f)
                     && Known(f, Bytes(f + Backup)) && In(before, f) && !created.Contains(f) && originals.Text(f).Length == 0))
                 { Delete(f + Backup); originals.Remove(f); }
@@ -416,6 +420,10 @@ namespace AliceGearAssistant.Launcher
                 }
                 if (!Has(PluginDll) && !Has(Record) && !Has(PluginDll + Fresh) && !Has(Record + Fresh) && !Has(Record + Copy + Fresh) && !Has(PluginDll + Backup))
                 {
+                    // 备份写在安装记录之前。只有此前已按原路径另存过的引导件才可能停在这里。
+                    // 暂存内容也可能只写了一半，原样移入保留目录，不据此认领引导或旁边的原件。
+                    foreach (var f in LoaderFiles.Keys)
+                        if (Has(f + Backup + Fresh) && Copies(f).Any()) Take(f + Backup + Fresh);
                     if (Has(Record + Copy)) Take(Record + Copy);
                     if (Directory.Exists(At(PluginDir))) Sweep(other == null && !Theirs());      // 上次只差最后一步
                     said = (strays.Count > 0 ? "助手已卸载" : "这里没有装助手，不用卸") + (other == null && Filled(Core) ? "。" + NotMine : "");

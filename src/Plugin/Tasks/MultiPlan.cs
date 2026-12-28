@@ -18,6 +18,13 @@ namespace AliceGearAssistant
 
         public MultiPlan(int left) => Need = before = left;
 
+        /// <summary>关任务窗也要耗时。即使刚读到 5/5，也不能把昨天的结果带到今天。</summary>
+        public static bool AlreadyDone(int left, bool newDay)
+        {
+            if (newDay) throw TaskEnd.Blocked("读取联机次数时过了日本时间零点，请重新开始日常");
+            return left == 0;
+        }
+
         /// <summary>对任务页之前还要打几把。</summary>
         public int Need { get; private set; }
         public int Fought { get; private set; }

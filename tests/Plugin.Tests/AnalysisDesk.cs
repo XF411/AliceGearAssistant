@@ -35,8 +35,14 @@ namespace AliceGearAssistant.Tests
             };
         }
 
-        IEnumerator Open(TaskContext ctx, bool left)
+        IEnumerator Open(TaskContext ctx, bool left, bool closeOnly)
         {
+            if (closeOnly)
+            {
+                if (left && Window) { Closed++; Window = false; }
+                ctx.Finish(Outcome.Done, "收窗");
+                yield break;
+            }
             Opened++;
             LeftOpen = left;
             Window = true;

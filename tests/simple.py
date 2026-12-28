@@ -141,7 +141,10 @@ class Game:
                         stamp = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
                         if p not in self.digests or self.digests[p][0] != stamp:
                             with open(p, "rb") as stream:
-                                self.digests[p] = stamp, hashlib.file_digest(stream, "sha256").hexdigest()
+                                digest = hashlib.sha256()
+                                for block in iter(lambda: stream.read(256 * 1024), b""):
+                                    digest.update(block)
+                                self.digests[p] = stamp, digest.hexdigest()
                         out[p[len(root) + 1:].replace("\\", "/")] = self.digests[p][1]
                         break
                     except PermissionError:
@@ -242,6 +245,11 @@ class Game:
         self.said.append(text)
         self.log.append(f"[{key} {act}] {p.returncode} {text[:600]}" + (" " + re.sub(r"\\u([0-9a-f]{4})", lambda m: chr(int(m[1], 16)), out)[:300] if key == "N" and act != "uninstall" else ""))
         if key == "Zn":
+            if refuse:
+                need(p.returncode == 1 and re.search(refuse, text), f"汉化应拒绝并说明{refuse}，实际 {p.returncode} {text}")
+                need(before == after and directories == sorted(str(p.relative_to(self.g)) for p in self.g.rglob("*") if p.is_dir()),
+                     "汉化拒绝后更改了目录")
+                return p.returncode
             need(p.returncode == 0, f"新版汉化操作失败：{self.log[-1]}")
             self.intact(mine, f"[Zn {act}] ")
             if act == "uninstall" and "设置和运行记录已保留" in text:
@@ -314,8 +322,11 @@ class Game:
         if clean:
             need(not any(f in (PROXY, CORE) for f in left), f"引导还在 {left}")
         stays = "留着没动" in said and not clean      # 引导还有人用，或者是玩家自己的
+        used_elsewhere = any(t in said for t in ("还有其他插件在使用 BepInEx，已保留引导", "还有别的插件在用 BepInEx，已保留引导")) and not clean and any(
+            p.lower().endswith(".dll") and p.startswith("BepInEx/plugins/") and self.mine.get(h) == p
+            for p, h in now.items())
         def told(f):
-            return self.reported.get(f) == now[f] or f in said or f.rpartition("/")[0] + "（" in said or f.endswith(".zhcn-backup") and ".zhcn-backup" in said and told(f[:-12])
+            return self.reported.get(f) == now[f] or used_elsewhere and f in loader() or f in said or f.rpartition("/")[0] + "（" in said or f.endswith(".zhcn-backup") and ".zhcn-backup" in said and told(f[:-12])
         silent = [f for f in left if not (f.startswith(KEPT) and KEPT in said or told(f) or stays and (f.startswith("BepInEx/") or f in loader()))]
         need(not silent, f"剩了没说的 {silent}")
         need(not self.scraps(), f"留下临时文件 {self.scraps()}")
@@ -642,6 +653,16 @@ for title, prepare in SETUPS.items():
             if other:
                 g.own("BepInEx/plugins/Other/other.dll", "别的插件")
             original = {f: h for f, h in g.tree().items() if g.mine.get(h) == f}
+            if via == "Zn" and title == "配置写坏了":
+                g.run(via, refuse=r"doorstop_config\.ini")
+                # 按提示移开冲突件，单独保留并逐字节检查原件，再用同一候选重试。
+                saved = g.box / "原门配置"
+                before = g.tree()
+                shutil.move(g.path(INI), saved)
+                event(g, "player", "follow-notice", 0, before, g.tree(), "按提示把损坏的启动配置留到游戏目录外，再重试同一操作",
+                      outside={INI: sha(saved.read_bytes())})
+                need(sha(saved.read_bytes()) == original.pop(INI), "移走前配置已变")
+                g.mine.pop(sha(saved.read_bytes()))
             if via and g.run(via):
                 shutil.rmtree(g.box, True)
                 continue      # 旧工具自己不肯装，这条路走不到
@@ -661,6 +682,9 @@ for title, prepare in SETUPS.items():
                 if other and via and via[0] == "Z":      # 别的插件还在时，旧汉化自己就不放回备份、也不说
                     g.base |= {INI + ".zhcn-backup", PROXY + ".zhcn-backup"}
                 g.done(clean=False)
+                if via == "Zn" and title == "配置写坏了":
+                    need(saved.read_bytes() == b"what is this", "移开的原件变了")
+                    event(g, "player", "follow-notice", 0, now, now, "重试后核对目录外原件", outside={INI: sha(saved.read_bytes())})
                 now = g.tree()
                 # 只有别的插件还要用引导时，才不放回去，但要说
                 moved = [f for f, h in original.items() if now.get(f) != h]
@@ -861,7 +885,22 @@ def _():
         g.run("N"), g.play(), g.own(PROXY, other), g.own(INI, foreign)
         g.run("N", refuse="别的工具"), g.run("N", "uninstall"), g.kept()
         need(g.read(PROXY) == other and g.read(INI) == foreign, "别的工具的文件被动了")
-        if z:
+        if z == "Zn":
+            g.run(z, "uninstall", refuse=r"winhttp\.dll")
+            # 模拟按提示移开另一工具，重试同一卸载，两份原件逐件验回。
+            before = g.tree()
+            for f in (PROXY, INI):
+                shutil.move(g.path(f), g.box / f)
+            moved = {f:sha((g.box / f).read_bytes()) for f in (PROXY, INI)}
+            event(g, "player", "follow-notice", 0, before, g.tree(), "按提示移开冲突工具的代理和配置", outside=moved)
+            g.run(z, "uninstall")
+            before = g.tree()
+            for f, data in ((PROXY, other), (INI, foreign)):
+                need((g.box / f).read_bytes() == data and not g.has(f), "另一工具原件未正确保留 " + f)
+                shutil.move(g.box / f, g.path(f))
+            event(g, "player", "follow-notice", 0, before, g.tree(), "重试后逐个核对并将原件移回", outside=moved)
+            g.kept()
+        elif z:
             g.run(z, "uninstall"), g.kept()
         g = Game()      # 只换代理
         g.run("N"), g.play(), g.own(PROXY, other), g.run("N", refuse="别的工具"), g.run("N", "uninstall"), need(g.read(PROXY) == other, "代理被动了"), g.kept()
@@ -1515,12 +1554,16 @@ def _():
         kill(g, "A8", "uninstall", rnd, lambda g: g.has(Z + "installed.json.aga-next"))
         if i == 1 and g.has(Z + "installed.json.aga-next"):      # 甲：清单正好不见
             g.drop(Z + "installed.json")
+        pending = Z + "installed.json.aga-next"
+        previous = g.read(pending)
         g.play(change=True), g.run("N"), g.play(True)
+        archived = [f for f in g.tree() if f.startswith(KEPT + "/") and f.endswith("/" + pending) and g.read(f) == previous]
+        need(not g.has(pending) and (previous is None or archived and KEPT in g.said[-1]), "未完整另存旧移交记录")
         for k in ("N", z) if i % 2 else (z, "N"):
             rc = g.run(k, "uninstall")
             need(rc == 0 or not isinstance(rc, int), "\n".join(g.log))
         if g.has(PROXY) or g.has(CORE):
-            need(i == 1 and g.has(Z + "installed.json.aga-next") and any("汉化的安装记录读不出来" in t for t in g.said)
+            need(i == 1 and archived and any("汉化的安装记录读不出来" in t for t in g.said)
                  and not g.has(DLL) and not g.has(Z + "AliceGearZhCN.dll"), "\n".join(g.log))
         g.kept()
 
@@ -1718,6 +1761,74 @@ def _():
             g.run("N")
         notice = g.run("N", "uninstall")
         need("留着没动" in notice, notice), g.back(), g.done(clean=False)
+
+
+@case("预置同版官方引导仅剩根目录原件", "preinstalled", "placed")
+def _():
+    # 不以别的目录恰好也有同内容的文件当成已保护，四件分别核对。
+    variants = json.loads((ROOT/"tests/partial-roots.json").read_text(encoding="utf8"))
+    need(sha((ROOT/"lib"/variants["loader"]).read_bytes()) == variants["sha256"], "共用残件归档不符")
+    need(variants["actions"] == ["install", "install", "uninstall"] and len(variants["sets"]) == 7, "残件用例缺失")
+    for parts in variants["sets"]:
+        need(all(sha(loader()[name]) == variants["files"][name] for name in parts), "残件本体与共同样本不同")
+        partial_bootstrap(parts)
+
+
+def partial_bootstrap(parts):
+    g = Game()
+    for name in parts:
+        g.own(name, loader()[name])
+    original = g.tree()
+    first = g.run("N")
+    g.run("N"), g.run("N", "uninstall"), g.kept()
+    end = g.tree()
+    for name in parts:
+        copies = [p for p, h in end.items() if p.startswith(KEPT + "/") and p.endswith("/" + name) and h == original[name]]
+        need(len(copies) <= 1 and (end.get(name) == original[name] or copies and KEPT in first), "根目录原件未保留或未提示 " + name)
+
+
+@case("备份暂存后尚未写清单就卸载", "staging")
+def _():
+    for installed, payload in itertools.product((False, True), (b"", OFF[:8], OFF)):
+        g = Game()
+        if installed:
+            g.bepinex()
+        g.own(INI, OFF)
+        for path in (INI + ".zhcn-old", INI + ".zhcn-new", "BepInEx/plugins/other.dll", "BepInEx/data.aga-new.txt"):
+            g.own(path, "玩家原件 " + path)
+        # 写旁侧备份前已经完成了一次另存，真实中断可发生在创建、部分写或刷新之后。
+        g.put(KEPT + "/20261228-105318/" + INI, OFF)
+        root = g.tree()
+        tmp = INI + ".zhcn-backup.aga-new"
+        g.put(tmp, payload)
+        text = g.run("N", "uninstall")
+        after = g.tree()
+        saved = [path for path in after if path.startswith(KEPT + "/") and path.endswith("/" + tmp)]
+        need(not g.scraps() and len(saved) == 1 and g.read(saved[0]) == payload and saved[0] in text.replace(chr(92), "/"),
+             "中断后暂存没有原样另存并告知 " + text)
+        need({k: v for k, v in after.items() if k not in saved} == root, "清理临时件时动了其他文件")
+        g.run("N", "uninstall")
+        need(after == g.tree(), "重试又动了文件")
+        g.run("N"), g.bootable()
+        kept = g.run("N", "uninstall")
+        need("other.dll" in kept and ".zhcn-backup" in kept and g.read(INI + ".zhcn-backup") == OFF
+             and g.has(PROXY) and g.has(CORE), "别的插件还在时应继续可用并告知原件位置")
+        need(all(g.tree().get(path) == value for path, value in after.items() if path != INI), "影响了其他插件或原件")
+        other = "BepInEx/plugins/other.dll"
+        moved = g.box / "other.dll"
+        g.path(other).rename(moved)
+        g.run("N"), g.bootable(), g.run("N", "uninstall")
+        g.path(other).parent.mkdir(parents=True, exist_ok=True)
+        moved.rename(g.path(other))
+        g.kept(), g.back(INI)
+        final = g.tree()
+        need(not g.scraps() and all(final.get(path) == value for path, value in after.items()), "插件移出后再次装卸影响了已有原件")
+    g = Game()
+    g.own(INI, OFF)
+    g.own(INI + ".zhcn-backup", b"unknown original")
+    before = g.tree()
+    g.run("N", "uninstall")
+    need(g.tree() == before, "无清单时把旁侧备份当成临时件了")
 
 
 @case("相同字节放在不同位置与多份空原件", "placed")

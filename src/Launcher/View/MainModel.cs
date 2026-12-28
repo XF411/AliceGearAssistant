@@ -30,7 +30,7 @@ namespace AliceGearAssistant.Launcher
         TimeSpan scheduleSteady = Steady.Now;
         bool closed, asked, installing;
 
-        public MainModel(DailyRunLimits limits = null)
+        public MainModel(DailyRunLimits limits = null, Settings initial = null)
         {
             this.limits = limits;
             log.Added += line =>
@@ -38,8 +38,9 @@ namespace AliceGearAssistant.Launcher
                 Logs.Add(line);
                 if (Logs.Count > KeepLog) Logs.RemoveAt(0);
             };
-            try { settings = Settings.Load(); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { settings = new Settings(); settingsProblem = "读不到设置：" + e.Message; }
+            settings = initial ?? Settings.Load();
+            settingsProblem = settings.RecoveryNotice;
+            if (settingsProblem != null) log.Warn(settingsProblem);
             last = RunReport.Last();
             Options = AllOptions();
             Characters = Enumerable.Range(1, Art.Characters).Select(i => new CharacterItem(i) { On = i == settings.Navigator }).ToArray();

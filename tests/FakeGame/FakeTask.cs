@@ -52,10 +52,14 @@ namespace AliceGearAssistant.FakeGame
                 yield return scenario == "slow" ? 3f : 0.2f;
                 Runner.ThrowIfStopping();
             }
+            if (id == "enter" && scenario == "battle") throw TaskEnd.Blocked("正在战斗中，等打完再运行");
+            if (id == "enter" && scenario == "room") throw TaskEnd.Blocked("还在联机房间里，请先解散或离开房间");
+            if (id == "enter" && scenario == "notentered") throw TaskEnd.Failed("进不了主页");
             if (id == "analyze")
             {
                 if (scenario == "crashloop" || scenario == "crash" && Once()) Process.GetCurrentProcess().Kill();
-                if (scenario == "restart" && Once()) throw TaskEnd.NeedsRestart("网络断开，游戏弹出了报错框");
+                if (scenario == "failed") throw TaskEnd.Failed("模拟单项失败");
+                if (scenario == "restartbattle" || scenario == "restart" && Once()) throw TaskEnd.NeedsRestart("网络断开，游戏弹出了报错框");
                 if (scenario == "blocked") throw TaskEnd.Blocked("游戏要你同意服务条款，请自己看过再决定，本程序不会代点");
                 if (scenario == "hang") Thread.Sleep(60000);
                 if (scenario == "dialog" && Once())

@@ -129,7 +129,7 @@ def unpack(src, folder, zh):
 
 # 共享判例名称和现场编号同时记录，长时压力测试的观察行不能当成一次程序执行。
 CASES = {
-    "preinstalled": ("玩家的 BepInEx：5.4.21 能用", "玩家的 BepInEx：5.4.23.6 能用", "玩家自己装的官方 BepInEx：正常装卸"),
+    "preinstalled": ("预置同版官方引导仅剩根目录原件", "玩家的 BepInEx：5.4.21 能用", "玩家的 BepInEx：5.4.23.6 能用", "玩家自己装的官方 BepInEx：正常装卸"),
     "clean": ("全新 装卸", "全新 玩过再卸"),
     "placed": ("手装的插件", "相同字节放在不同位置与多份空原件", "旧汉化卸载前的设置和手改词包"),
     "edited": ("保留同目录用户设置与常驻静音偏好", "玩家换掉或改过装好的文件", "别的插件"),
@@ -137,7 +137,7 @@ CASES = {
     "older": ("升级 A1", "升级 A2", "升级 A3", "和汉化 Z1 干净", "和汉化 Z2 干净", "和汉化 中途升级汉化"),
     "config": ("带引号的目标和同名非目标开关", "备份丢失或被盖 5.4.21 缺 winhttp", "备份丢失或被盖 旧写法的配置"),
     "incomplete": ("旧助手只写到临时清单就退出", "汉化插件没了，记录还在 Z1", "汉化插件没了，记录还在 Z2", "识别汉化未完成操作并按提示重试"),
-    "recover": ("文件被占用 N install", "文件被占用 N uninstall", "临时文件被占用 全新", "另存的位置写不进去"),
+    "recover": ("备份暂存后尚未写清单就卸载", "文件被占用 N install", "文件被占用 N uninstall", "临时文件被占用 全新", "另存的位置写不进去"),
     "mutex": ("两个安装器同时跑",),
     "conflict": ("该拒绝的几种", "助手装着，又解压了 BepInEx 6"),
     "archive": ("文件夹是目录联接 plugins", "路径 很长、带空格和中文", "路径 尾部反斜杠"),
@@ -157,7 +157,12 @@ def evidence_step(path, group):
             stopped += int(item.get("forced", False))
             if item.get("expected"):
                 reason = item["expected"]
-                require(item["exit"] == 4, "预期拒绝但退出码异常 " + path.name)
+                if item["installer"] == "Zn":
+                    require(item["exit"] == 1 and reason in (r"doorstop_config\.ini", r"winhttp\.dll")
+                            and re.search(reason, item["detail"]) and item["before"] == item["after"],
+                            "汉化冲突未明确拒绝或改了文件 " + path.name)
+                else:
+                    require(item["installer"] == "N" and item["exit"] == 4, "预期拒绝但退出码异常 " + path.name)
                 refused[reason] += 1
                 if item["before"] != item["after"]:
                     require(reason in ("写不进去", "杀毒", "权限"), "拒绝发生写入 " + path.name)

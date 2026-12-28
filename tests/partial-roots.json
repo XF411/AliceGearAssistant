@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "case": "preinstalled",
+  "loader": "BepInEx_win_x64_5.4.23.6.zip",
+  "sha256": "6c57a714a892efb4e9e1fef63d608a3391f30ec984031c465404e4ee381a0755",
+  "files": {
+    ".doorstop_version": "aab86e1db7618ee7d82b374862d73b7494e0267fa201410012a775de66f5eaba",
+    "BepInEx/core/0Harmony20.dll": "ee65b412b40ead89b1f27f8165e914af6783f5db49d2ef7ca0e6de4aca8f283f",
+    "changelog.txt": "27280de198d9aa0f081b2d6863c289f81e009505a832b957bf6b58dddc652bea",
+    "doorstop_config.ini": "4d5c6dfa0f771c6a5b1b0c559aca0bd0ece7d08b08fff894708dc3b73ce73cfc",
+    "winhttp.dll": "0f39399eba05dea9419781187ae2a6b0555afcdf1859f1319b6213be7729013b"
+  },
+  "sets": [
+    [
+      "winhttp.dll"
+    ],
+    [
+      "doorstop_config.ini"
+    ],
+    [
+      ".doorstop_version"
+    ],
+    [
+      "changelog.txt"
+    ],
+    [
+      "winhttp.dll",
+      "doorstop_config.ini"
+    ],
+    [
+      "winhttp.dll",
+      "doorstop_config.ini",
+      ".doorstop_version",
+      "changelog.txt"
+    ],
+    [
+      "winhttp.dll",
+      "BepInEx/core/0Harmony20.dll"
+    ]
+  ],
+  "actions": [
+    "install",
+    "install",
+    "uninstall"
+  ],
+  "expect": "新建仅含所列预装件的夹具，无清单和其他引导。每件须原位原哈希或按原相对路径另存并提示。正常重复安装不重复备份。同路径同内容不足以认领玩家预装件。"
+}

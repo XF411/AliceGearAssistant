@@ -63,7 +63,7 @@ namespace AliceGearAssistant.Launcher.Tests
             {
                 ["plan"] = PlanTests, ["schedule"] = ScheduleTests, ["settings"] = SettingsTests, ["folder"] = FolderTests, ["install"] = () => InstallTests.Run(work), ["report"] = ReportTests,
                 ["update"] = UpdateTests.Run, ["resident"] = ResidentTests.Run,
-                ["offline-cli"] = () => CommandUpdateTests.Run(root, Fresh),
+                ["offline-cli"] = () => CommandUpdateTests.Run(root, Fresh), ["exit-guard"] = ExitGuard,
                 ["wire"] = () => ResidentTests.Wire(root, Fresh, StopFake), ["run"] = RunTests, ["trouble"] = TroubleTests, ["cli"] = CliTests, ["edge"] = () => WindowTests.Edge(Fresh, StopFake), ["pages"] = () => WindowTests.Pages(Arg(args, "--shots"), Arg(args, "--art"), Fresh, StopFake), ["window"] = () => WindowTests.Run(Arg(args, "--shots"), Arg(args, "--art"), Fresh, () => StopFake()),
             };
             try
@@ -284,6 +284,42 @@ namespace AliceGearAssistant.Launcher.Tests
                 && mixed.Resident["mute"] is false && mixed.Resident["battle"] is true && !mixed.Tasks.ContainsKey("analyze_loop"));
             File.WriteAllText(file, "{坏了");
             Check("设置坏了用默认值并留备份", Settings.Load().ScheduleTime == "07:00" && File.Exists(file + ".bad"));
+            var savedBad = File.ReadAllText(file + ".bad");
+            string Denied()
+            {
+                try { Settings.Load(); return ""; }
+                catch (UserError e) { return e.Message; }
+            }
+            Check("首次损坏另存原字节", savedBad == "{坏了");
+            var keep = new Settings { CheckUpdates = false, Minimize = false, Restart = false };
+            keep.Resident["battle"] = true;
+            keep.Resident["mute"] = false;
+            keep.Save();
+            var original = File.ReadAllBytes(file);
+            using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Check("独占时拒绝启动并说明如何重试", Denied().Contains("关掉占用它的程序"));
+            var reopened = Settings.Load();
+            Check("解除独占后开关和文件都没被改过", File.ReadAllBytes(file).SequenceEqual(original) && !reopened.CheckUpdates
+                && !reopened.Restart && !reopened.Minimize && reopened.Resident["battle"] is true && reopened.Resident["mute"] is false);
+            var backups = new HashSet<string> { file + ".bad" };
+            foreach (var damaged in new[] { "", "{", "[]", "null", "{\"checkUpdates\":\"false\"}", "{" })
+            {
+                File.WriteAllText(file, damaged);
+                var bytes = File.ReadAllBytes(file);
+                var recovered = Settings.Load();
+                var path = Directory.GetFiles(Settings.LocalDir, "settings.json*.bad").SingleOrDefault(f => !backups.Contains(f));
+                Check("损坏时另存原字节，不覆盖上次备份 " + damaged, path != null && backups.Add(path)
+                    && File.ReadAllBytes(path).SequenceEqual(bytes) && File.ReadAllText(file + ".bad") == savedBad);
+                Check("自动恢复默认值，提示实际文件名且不检查更新 " + damaged, !recovered.CheckUpdates
+                    && recovered.ScheduleTime == "07:00" && !recovered.ScheduleOn && recovered.Resident["battle"] is false
+                    && path != null && recovered.RecoveryNotice?.Contains(Path.GetFileName(path)) == true);
+                recovered.Save();
+            }
+            var fixedSettings = Settings.Load();
+            Check("修复后重开不会重复提示或擅自启用查询", fixedSettings.RecoveryNotice == null && !fixedSettings.CheckUpdates
+                && backups.Count == 7 && backups.All(File.Exists));
+            File.WriteAllBytes(file, original);
+            Check("放回可用原件仍能沿用原设置", !Settings.Load().CheckUpdates);
         }
 
         static void FolderTests()
@@ -330,6 +366,66 @@ namespace AliceGearAssistant.Launcher.Tests
         }
 
         // ───── 用假游戏跑 ─────
+
+        // 全部使用隔离目录的无窗口进程。检查是否真的向该进程发出过 /quit。
+        static void ExitGuard()
+        {
+            int Calls()
+            {
+                var path = Path.Combine(root, "quit.log");
+                return File.Exists(path) ? File.ReadAllLines(path).Length : 0;
+            }
+            void Expect(string label, RunReport r, int code, int calls)
+            {
+                var seen = Calls();
+                var running = GameProcess.Find(root) != 0;
+                Console.WriteLine($"{label}，结果 {r.ExitCode}，退出请求 {seen}，进程还在 {running}");
+                Check(label, r.ExitCode == code && seen == calls && running == (calls == 0), r.Problem + " " + Show(r));
+            }
+            Action<Settings> noWindow = s => s.Minimize = false;
+            Fresh("wire-battle");
+            var denied = Play("enter,inbox", setup:noWindow);
+            Expect("战斗中进主页被阻不退出", denied.report, RunReport.NeedsHuman, 0);
+            Check("进入失败的原因和保持打开可见", denied.log.Any(l => l.Contains("没有实际开跑，游戏保持打开")) && denied.report.Results[0].Detail.Contains("正在战斗"));
+            Fresh("wire-room");
+            Expect("房间里进主页被阻不退出", Play("enter,inbox", setup:noWindow).report, RunReport.NeedsHuman, 0);
+            Fresh("wire-notentered");
+            Expect("进主页失败不退出", Play("enter", setup:noWindow).report, RunReport.Failed, 0);
+            Fresh("wire-restartbattle");
+            var retry = Play("enter,analyze,verify", setup:s => { s.Minimize = false; s.Restart = true; });
+            Check("重启时保护玩家战斗且不重试", retry.report.Restarts == 0 && retry.report.ExitCode == RunReport.NeedsHuman
+                && retry.report.Problem.Contains("正在战斗中，没有关闭游戏") && GameProcess.Find(root) != 0 && Calls() == 1
+                && retry.log.All(l => !l.Contains("没能关掉游戏")), retry.report.Problem + "，请求 " + Calls());
+            Fresh("wire-latebattle");
+            var lateBattle = Play("enter,inbox", setup:noWindow);
+            Check("正常退出前又进入战斗，插件拒绝且不重试", lateBattle.report.ExitCode == RunReport.Ok && Calls() == 1 && GameProcess.Find(root) != 0
+                && lateBattle.log.Any(l => l.Contains("正在战斗中，没有关闭游戏")) && lateBattle.log.All(l => !l.Contains("没能关掉游戏")));
+            Fresh("wire-failed");
+            Expect("正常跑到底含单项失败仍按设置退出", Play("enter,analyze,verify", setup:noWindow).report, RunReport.Failed, 1);
+            Fresh("wire-restart");
+            var restarted = Play("enter,analyze,verify", setup:s => { s.Minimize = false; s.Restart = true; }).report;
+            Expect("未在战斗中正常重启并跑完退出", restarted, RunReport.Ok, 2);
+            Check("只重启一次", restarted.Restarts == 1);
+            Fresh("wire-blocked");
+            Expect("日常中途遇到条款不退出", Play("inbox,analyze", setup:noWindow).report, RunReport.NeedsHuman, 0);
+            Fresh("wire-normal");
+            Expect("任务没有获准启动不退出", Play("no_such_task", setup:noWindow).report, RunReport.BadArguments, 0);
+            Fresh("wire-slow");
+            var stopped = Play("inbox,verify", setup:noWindow, each:(l, run) => { if (l.Now.Status?.Task == "inbox") run.Stop(); }).report;
+            Expect("任务中途点停止不退出", stopped, RunReport.Failed, 0);
+            Check("停止回执保留", stopped.Stopped);
+            Fresh("wire-normal");
+            var late = Play("inbox", setup:noWindow, each:(l, run) =>
+            {
+                if (l.Now.Status?.Idle == true && l.Now.Status.Results.Count > 0) run.Stop();
+            }).report;
+            Expect("最后一项已完成时点停止也不退出", late, RunReport.Ok, 0);
+            Check("任务完成后仍记得收到停止", late.Stopped);
+            Fresh("wire-normal");
+            Expect("关掉跑完关闭游戏后不退出", Play("enter,inbox", false, noWindow).report, RunReport.Ok, 0);
+            Fresh("wire-normal");
+            Expect("正常结束按开关退出", Play("enter,inbox,free_gacha,auto_battle", setup:noWindow).report, RunReport.Ok, 1);
+        }
 
         static void RunTests()
         {

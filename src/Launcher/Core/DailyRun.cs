@@ -46,6 +46,7 @@ namespace AliceGearAssistant.Launcher
             var report = new RunReport();
             var plan = choose(settings.Known);
             var first = true;
+            PluginClient accepted = null;
             Native.KeepAwake(true);
             try
             {
@@ -64,14 +65,18 @@ namespace AliceGearAssistant.Launcher
                     var todo = plan.Skip(Kept.Count).ToList();
                     if (StaleBattlePlan(todo, report.StartedAt, DateTimeOffset.Now))
                         throw new GiveUp(RunReport.NeedsHuman, "等待游戏或重启时已跨过日服刷新点，未沿用旧出击计划，请重新开始日常");
+                    if (stop) throw new StopRun();
                     await Send(game, todo);
+                    accepted = game.Client;
                     var why = await WatchRound(game, todo);
                     if (why == null) break;
                     if (!settings.Restart) throw new GiveUp(0, why);
                     if (report.Restarts == limits.Restarts) throw new GiveUp(0, why + $"，已经重启过 {limits.Restarts} 次，不再重试");
+                    if (stop) throw new StopRun();
+                    log.Warn(why + "，准备重启游戏后接着跑剩下的");
+                    await Close(accepted);
+                    if (stop) throw new StopRun();
                     report.Restarts++;
-                    log.Warn(why + "，重启游戏后接着跑剩下的");
-                    await Close();
                 }
             }
             catch (StopRun) { report.Stopped = true; }
@@ -86,14 +91,25 @@ namespace AliceGearAssistant.Launcher
             foreach (var id in plan.Skip(report.Results.Count))
                 report.Results.Add(new TaskResult { Task = id, Status = "skipped", Detail = report.Problem.Length > 0 ? report.Problem : "按要求停止，没有执行" });
             foreach (var t in settings.Known) report.Names[t.Id] = t.Name;
-            report.Stopped = stop && report.Count("skipped") > 0;
+            report.Stopped |= stop;
             if (report.Problem.Length > 0) log.Error(report.Problem);
             if (link.Folder() is GameFolder folder) report.ReadPluginFile(folder.RuntimeDir);
 
-            if (exitGame && !first && !report.Stopped && report.ExitCode != RunReport.Busy && link.Now.Client != null)
-                try { await Close(); }
-                catch (GiveUp e) { log.Warn(e.Message); }
             report.Judge();
+            if (exitGame && !report.Stopped && link.Now.Client != null)
+            {
+                // 看到了任务列表并不等于开跑。拒绝、中断、错轮及需要玩家处理的场景都保留现场。
+                var entered = accepted != null && !report.Results.Any(t => t.Task == "enter" && t.Status != "done");
+                if (!entered)
+                    log.Warn("没有实际开跑，游戏保持打开");
+                else if (report.Problem.Length != 0 || !plan.SequenceEqual(report.Results.Select(t => t.Task))
+                    || report.Count("done", "nothing", "locked", "failed") != plan.Count)
+                    log.Warn("日常未跑完或需要你处理，游戏保持打开");
+                else
+                    try { await Close(accepted); }
+                    catch (StopRun) { report.Stopped = true; }
+                    catch (GiveUp e) { log.Warn(e.Message); }
+            }
             log.Info("这一轮：" + report.Summary);
             return report;
         }
@@ -108,6 +124,7 @@ namespace AliceGearAssistant.Launcher
         /// <summary>让游戏开着、插件能用。</summary>
         async Task<Snapshot> Ready()
         {
+            if (stop) throw new StopRun();
             Phase = "检查";
             var folder = link.Folder() ?? throw new UserError("找不到游戏目录，请在设置里选择");
             var problem = folder.Conflict();
@@ -130,6 +147,7 @@ namespace AliceGearAssistant.Launcher
                     if (!folder.Ready) throw new UserError("插件更新后重新检查未通过，未启动游戏。请先修复安装");
                     log.Info("插件已更新到 " + folder.InstalledVersion + folder.InstallNotice);
                 }
+                if (stop) throw new StopRun();
                 Phase = "等 DMM 启动游戏";
                 log.Info("启动游戏");
                 GameProcess.Launch();
@@ -272,7 +290,7 @@ namespace AliceGearAssistant.Launcher
         }
 
         /// <summary>请插件正常退出游戏，等它真的退出。不会强行结束进程。</summary>
-        async Task Close()
+        async Task Close(PluginClient expected)
         {
             Phase = "关闭游戏";
             var since = Steady.Now;
@@ -281,9 +299,17 @@ namespace AliceGearAssistant.Launcher
             {
                 var s = await link.Next();
                 if (s.State == LinkState.NoGame) { log.Info("游戏已关闭"); return; }
+                if (stop && !asked) throw new StopRun();
+                if (s.Client != null && s.Client != expected)
+                    throw new GiveUp(RunReport.NeedsHuman, "游戏已经重新启动，没有关闭新开的游戏");
                 if (!asked && s.Client != null)
-                    try { await s.Client.Quit(); asked = true; }
-                    catch (Exception e) when (PluginClient.IsSilent(e) || e is PluginError) { }
+                {
+                    // 只请求一次。即便回复丢失，也不能等玩家离开战斗后再补发退出。
+                    asked = true;
+                    try { await s.Client.Quit(); }
+                    catch (PluginError e) { throw new GiveUp(RunReport.NeedsHuman, e.Message); }
+                    catch (Exception e) when (PluginClient.IsSilent(e)) { }
+                }
                 if (Steady.Now - since > limits.Exit) throw new GiveUp(RunReport.Failed, "没能关掉游戏，请手动关闭");
             }
         }

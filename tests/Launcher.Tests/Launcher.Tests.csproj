@@ -6,6 +6,9 @@
     <UseWPF>true</UseWPF>
     <LangVersion>latest</LangVersion>
     <RootNamespace>AliceGearAssistant.Launcher.Tests</RootNamespace>
+    <!-- 两次归档在不同临时目录编译，封存的测试程序也应当能按源码复建。 -->
+    <PathMap>$(MSBuildProjectDirectory)=/tests/launcher</PathMap>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.Net.Http" />

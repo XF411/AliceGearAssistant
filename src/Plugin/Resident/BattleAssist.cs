@@ -18,6 +18,8 @@ namespace AliceGearAssistant
         public Func<bool> CanAct = () => true;
         /// <summary>弹着失败窗、教学窗、暂停菜单，要停手。</summary>
         public Func<bool> Held = () => false;
+        /// <summary>只有玩家能在失败窗里自行决定是否续关。普通暂停和演出仍沿用原余额。</summary>
+        public Func<bool> FailedWindow = () => false;
         /// <summary>出手一轮，参数是第几轮。</summary>
         public Func<int, IEnumerator> Turns;
         public Func<TaskEnd> Trouble = () => null;
@@ -76,10 +78,10 @@ namespace AliceGearAssistant
             if (toggled) Toggle(now);
             if (!On || Unavailable() != null) return;
             watch.Restart();
-            var was = acting;
             try { Step(now, dailyBusy, clicked); }
             catch (Exception e) { Fail(e); }
-            if (!was && !acting) return;
+            // Give 和 Leave 已结算本场，不能把退出的这一帧记进下一场。
+            if (!acting) return;
             var cost = watch.Elapsed.TotalMilliseconds;
             frames++;
             spent += cost;
@@ -88,7 +90,16 @@ namespace AliceGearAssistant
 
         void Step(double now, bool dailyBusy, bool clicked)
         {
-            if (dailyBusy) { Leave(); if (!stuck) Say(ResidentState.Paused, "日常正在跑，先让开"); return; }
+            if (dailyBusy)
+            {
+                // 同一帧既收到接手又开始日常时，也先尊重玩家。交出指针后不再碰日常的指针。
+                if (acting && clicked) { Give(ResidentState.Paused, "这一场交给你，下一场继续"); return; }
+                if (acting) Drop();
+                guard = null;
+                nextLook = 0;
+                if (!stuck && !given) Say(ResidentState.Paused, "日常正在跑，先让开");
+                return;
+            }
             var battle = Battle();
             if (!ReferenceEquals(battle, fight)) { Leave(); fight = battle; }
             if (stuck) return;
@@ -111,8 +122,13 @@ namespace AliceGearAssistant
             var trouble = Trouble();
             if (trouble != null) { Say(ResidentState.Blocked, trouble.Message); return false; }
             // 失败窗里玩家可能自己花付费货币续关，那不算我们花的，恢复动手时重新记余额
-            if (Held()) { guard = null; Say(ResidentState.Waiting, "有窗口开着，先停手"); return false; }
-            if (!CanAct()) { guard = null; Say(ResidentState.Waiting, "等演出结束"); return false; }
+            if (Held())
+            {
+                if (FailedWindow()) guard = null;
+                Say(ResidentState.Waiting, "有窗口开着，先停手");
+                return false;
+            }
+            if (!CanAct()) { Say(ResidentState.Waiting, "等演出结束"); return false; }
             supported = supported ?? Supported();
             if (supported == false) { Say(ResidentState.Waiting, "联机和指挥官模式不用辅助"); return false; }
             guard = guard ?? new GemGuard();

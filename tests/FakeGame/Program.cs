@@ -27,7 +27,8 @@ namespace AliceGearAssistant.FakeGame
         {
             scenario = File.ReadAllText(Path.Combine(root, "scenario.txt")).Trim();
             // 常驻开关的接口测试只走本机回环，不需要创建或显示游戏窗口。
-            if (scenario != "wire")
+            if (scenario.StartsWith("wire-", StringComparison.Ordinal)) scenario = scenario.Substring(5);
+            else if (scenario != "wire")
             {
                 var shown = new ManualResetEvent(false);
                 new Thread(() => { window = FakeWindow.Create("UnityWndClass", "fake game", IntPtr.Zero); shown.Set(); FakeWindow.Pump(); }) { IsBackground = true }.Start();
@@ -41,12 +42,15 @@ namespace AliceGearAssistant.FakeGame
             var quit = false;
             var runner = new Runner(FakeTask.All()) { ReadGem = () => 1500, Finished = Save };
             var resident = new FakeResident();
+            var gate = new QuitGate(() => runner.Busy, () => true,
+                () => scenario == "battle" || scenario == "restartbattle" || scenario == "latebattle",
+                () => scenario == "room" ? "Pages.BattleRoom.Create" : "HomeTop");
             var api = new Api(runner)
             {
                 Resident = resident.All,
                 Where = () => ("HomeTop", "game", true),
                 SelfCheck = () => new List<object> { Api.Map("name", "主页", "ok", true, "detail", ""), Api.Map("name", "选拔页", "ok", scenario != "selfcheck", "detail", "找不到按钮") },
-                Quit = () => quit = scenario != "quitstuck",
+                Quit = () => gate.Request(Clock.Now),
             };
             var server = new HttpServer(r => main.Run(() => Answer(api, r)));
             server.Start();
@@ -62,6 +66,7 @@ namespace AliceGearAssistant.FakeGame
                 main.Pump();
                 resident.Tick(runner.Busy);
                 runner.Tick(Clock.Now);
+                if (gate.Tick(Clock.Now)) quit = scenario != "quitstuck";
                 Thread.Sleep(5);
             }
             File.Delete(session);
@@ -71,6 +76,7 @@ namespace AliceGearAssistant.FakeGame
         static object Answer(Api api, HttpRequest r)
         {
             var old = scenario == "oldplugin";
+            if (r.Path == "/quit") File.AppendAllText(Path.Combine(root, "quit.log"), "quit" + Environment.NewLine);
             if (r.Path == "/resident")
             {
                 if (old) throw new HttpError(404, "没有这个接口：" + r.Method + " " + r.Path);

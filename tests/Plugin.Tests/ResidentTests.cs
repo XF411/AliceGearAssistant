@@ -113,6 +113,26 @@ namespace AliceGearAssistant.Tests
             d.Run(15);
             check("解析：一分钟后接着做", d.Opened == 2 && d.LeftOpen);
 
+            foreach (var empty in new[] { false, true })
+                foreach (var pressAgain in new[] { false, true })
+                {
+                    d = new AnalysisDesk();
+                    d.Loop.Turn(true);
+                    d.Run(3);
+                    // 后台刚收到最后一批放入成功，关窗前一帧玩家按了一次。
+                    d.Stock = new ShellStock { Shells = empty ? 0 : 3, Empty = empty ? 1 : 0, Wait = 600 };
+                    d.Press();
+                    d.Run(30);
+                    check("解析：刚让开时仍由玩家控制", d.Window && d.Closed == 0 && d.Opened == 1);
+                    if (pressAgain) d.Press();
+                    d.Run(50);
+                    string what = empty ? "没有贝壳" : "没有空槽";
+                    if (pressAgain)
+                        check("解析：" + what + "，第二次输入后不再关玩家的窗", d.Window && d.Opened == 1 && d.Closed == 0);
+                    else
+                        check("解析：" + what + "，只关自己留下的窗，不新开", !d.Window && d.Opened == 1 && d.Closed == 1 && d.State == "Waiting");
+                }
+
             d = new AnalysisDesk();
             d.Loop.Turn(true);
             d.Run(3);
@@ -232,8 +252,22 @@ namespace AliceGearAssistant.Tests
             f.Run(0.02);
             check("辅助：点鼠标当帧就交给玩家", f.State == "Paused" && f.Cleaned > 0 && f.Hint.Contains("交给你"));
             var turns = f.Turns;
+            f.Daily = true;
+            f.Run(0.02);
+            f.Daily = false;
+            f.Run(0.42);
+            check("辅助：接管后同一战斗短暂切入日常也不抢回", f.Turns == turns && f.State == "Paused" && f.Assist.Detail.Contains("交给你"));
             f.Run(30);
             check("辅助：这一场不再动手", f.Turns == turns && f.Assist.On);
+            f.Fight = new object();
+            f.Run(0.42);
+            check("辅助：接管后的全新实例能开工", f.Turns == turns + 1 && f.State == "Working");
+            turns = f.Turns;
+            f.Daily = f.Click = true;
+            f.Run(0.02);
+            f.Daily = false;
+            f.Run(0.42);
+            check("辅助：点击接手和日常在同一帧，仍然交给玩家", f.Turns == turns && f.State == "Paused" && f.Assist.Detail.Contains("交给你"));
             f.Fight = null;
             f.Run(1);
             check("辅助：战斗结束后等下一场", f.State == "Waiting" && f.Hint == null);
@@ -243,6 +277,7 @@ namespace AliceGearAssistant.Tests
 
             turns = f.Turns;
             f.Hold = true;
+            f.Assist.FailedWindow = () => f.Hold;
             f.Run(0.3);
             check("辅助：弹了窗口 0.3 秒内停手", f.State == "Waiting" && f.Cleaned > 1);
             turns = f.Turns;
@@ -294,6 +329,23 @@ namespace AliceGearAssistant.Tests
             f.Run(4);
             check("辅助：关掉以后提示会消失", f.Hint == null);
 
+            foreach (var held in new[] { false, true })
+            {
+                f = new BattleField { Fight = new object() };
+                f.Assist.Turn(true);
+                f.Run(0.3);
+                f.Act = held;
+                f.Hold = held;
+                f.Run(0.3);
+                turns = f.Turns;
+                f.Gem = 95;
+                f.Act = true;
+                f.Hold = false;
+                f.Run(0.5);
+                check("辅助：" + (held ? "普通暂停" : "演出") + "期间余额减少不能改用新余额", f.State == "Blocked"
+                    && f.Assist.Detail.Contains("付费货币") && f.Turns == turns);
+            }
+
             f = new BattleField { Fight = new object(), Ok = false };
             f.Assist.Turn(true);
             f.Run(20);
@@ -319,6 +371,11 @@ namespace AliceGearAssistant.Tests
             f.Run(1);
             check("辅助：出错只停这一场，写明原因", f.State == "Blocked" && f.Assist.Detail.Contains("坏了") && f.Hint.Contains("坏了"));
             f.Assist.Turns = f.Turn;
+            f.Daily = true;
+            f.Run(0.02);
+            f.Daily = false;
+            f.Run(0.42);
+            check("辅助：本场已停手，日常被挡后仍保留原来的原因", f.State == "Blocked" && f.Assist.Detail.Contains("坏了") && f.Turns == 0);
             f.Fight = new object();
             f.Run(1);
             check("辅助：下一场照常", f.State == "Working");

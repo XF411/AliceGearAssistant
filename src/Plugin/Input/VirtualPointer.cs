@@ -15,6 +15,8 @@ namespace AliceGearAssistant
         public static Func<int> Frame = () => Time.frameCount;
 
         static State old, cur;
+        // 当前帧已经生效的按下/松开不能因为本帧又安排了下一步而消失。
+        static int downAt = -1, upAt = -1;
         static int since = int.MaxValue, onAt = int.MaxValue, offAt = int.MaxValue;
 
         static State Now => Frame() >= since ? cur : old;
@@ -24,8 +26,8 @@ namespace AliceGearAssistant
 
         public static Vector2 Position => Now.Pos;
         public static bool Held => Active && Now.Down;
-        public static bool PressedThisFrame => Active && Frame() == since && cur.Down && !old.Down;
-        public static bool ReleasedThisFrame => Active && Frame() == since && !cur.Down && old.Down;
+        public static bool PressedThisFrame => Active && Frame() == downAt;
+        public static bool ReleasedThisFrame => Active && Frame() == upAt;
 
         public static void Move(Vector2 pos)
         {
@@ -57,6 +59,17 @@ namespace AliceGearAssistant
             if (f >= since) old = cur;
             cur = next;
             since = f + 1;
+            if (cur.Down != old.Down)
+            {
+                if (cur.Down) downAt = since;
+                else upAt = since;
+            }
+            else
+            {
+                // 同一帧内已撤销，尚未交给游戏的动作不产生边沿。
+                if (downAt == since) downAt = -1;
+                if (upAt == since) upAt = -1;
+            }
         }
     }
 }

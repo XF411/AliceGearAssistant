@@ -53,10 +53,17 @@ namespace AliceGearAssistant.Launcher
             using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, id, out var first))
             {
                 if (!first) { show.Set(); return 0; }
+                Settings initial;
+                try { initial = Settings.Load(); }
+                catch (UserError e)
+                {
+                    System.Windows.MessageBox.Show(e.Message, "读不到设置", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                    return RunReport.NotStarted;
+                }
                 GameFolder.Elevate = Elevate;
                 var app = new App();
                 app.InitializeComponent();
-                var window = new MainWindow(new MainModel());
+                var window = new MainWindow(new MainModel(initial: initial));
                 ThreadPool.RegisterWaitForSingleObject(show, (_, __) => app.Dispatcher.BeginInvoke(new Action(window.ComeBack)), null, -1, false);
                 return app.Run(window);
             }

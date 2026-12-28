@@ -52,17 +52,36 @@ namespace AliceGearAssistant.Launcher
             return GameFolder.IsGame(dir) ? new GameFolder(Path.GetFullPath(dir)) : null;
         }
 
+        /// <summary>本次恢复时提示实际保存的原件名，不写进下次设置。</summary>
+        public string RecoveryNotice { get; private set; }
+
         public static Settings Load()
         {
-            var s = new Settings();
-            if (!File.Exists(FilePath)) return s;
-            object o;
-            try { o = Json.Parse(File.ReadAllText(FilePath)); }
-            catch (FormatException)
+            try { return Read(); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
-                // 手改坏了就留一份备份，用默认值
-                File.Copy(FilePath, FilePath + ".bad", true);
-                return s;
+                throw new UserError("读不到设置，原来的设置还在，请关掉占用它的程序再打开。\n" + FilePath);
+            }
+        }
+
+        static Settings Read()
+        {
+            var s = new Settings();
+            object o = null;
+            try { o = Json.Parse(File.ReadAllText(FilePath, new UTF8Encoding(false, true))); }
+            catch (FileNotFoundException) { return s; }
+            catch (DirectoryNotFoundException) { return s; }
+            catch (Exception e) when (e is FormatException || e is DecoderFallbackException) { }
+            if (!(o is Dictionary<string, object> map) || map.TryGetValue("checkUpdates", out var check) && !(check is bool))
+            {
+                // 无法确认原来的联网选择时保持关闭。保留每次的损坏原件，能读的其余设置继续用。
+                var copy = FilePath + ".bad";
+                var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                for (var suffix = 1; File.Exists(copy); suffix++) copy = FilePath + "." + stamp + "-" + suffix + ".bad";
+                File.Copy(FilePath, copy);
+                s.RecoveryNotice = "设置文件内容有误，已恢复默认，原来的存成了 " + Path.GetFileName(copy);
+                s.CheckUpdates = false;
+                if (!(o is Dictionary<string, object>)) return s;
             }
             s.GameDir = o.Text("gameDir");
             s.Minimize = o.Flag("minimize", true);
@@ -71,7 +90,7 @@ namespace AliceGearAssistant.Launcher
             s.ScheduleOn = o.Flag("scheduleOn");
             if (Schedule.TryParse(o.Text("scheduleTime"), out _)) s.ScheduleTime = o.Text("scheduleTime");
             if (o.Number("navigator") is double n && n >= 1 && n <= Art.Characters) s.Navigator = (int)n;
-            s.CheckUpdates = o.Flag("checkUpdates", true);
+            s.CheckUpdates = o.Flag("checkUpdates", s.CheckUpdates);
             s.Tasks = o.Get("tasks") as Dictionary<string, object> ?? s.Tasks;
             s.Options = o.Get("options") as Dictionary<string, object> ?? s.Options;
             // 循环解析和最小化静音以前是日常的任务和选项。没存过常驻开关的才搬，所以只搬一次
