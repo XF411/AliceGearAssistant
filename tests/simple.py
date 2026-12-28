@@ -98,7 +98,7 @@ class Game:
 
     def __init__(self, folder="游戏 目录 & (1)", root=None):
         self.box = work / f"g{next(self.count)}"
-        self.digests, self.placed = {}, set()
+        self.digests, self.placed, self.downloads = {}, set(), {}
         self.generated, self.reported, self.outside = {}, {}, {}
         self.g = root or self.box / folder / "alicegearaegisexe"
         self.mine, self.said, self.log, self.n, self.touched = {}, [], [], 0, False
@@ -214,7 +214,18 @@ class Game:
         need(self.g.resolve().is_relative_to(work) and act in ("install", "check", "uninstall"), "目录或动作越界")
         need(not game or Path(game).resolve() == self.g.resolve(), "游戏路径不能指向夹具以外")
         exe = apps / key / ("setup.exe" if key[0] == "Z" else "AliceGearAssistant.exe")
+        exe = self.downloads.get(key, exe)
         return [str(exe), "--cli", "status" if act == "check" else act, str(self.g)] if key[0] == "Z" else [str(exe), "--" + act, "--game", game or str(self.g)]
+
+    def downloaded(self, key):
+        """只给本组的副本加浏览器下载标记。和其他并行用例、原始安装器隔开。"""
+        source = Path(self.command(key, "install")[0])
+        exe = self.box / "浏览器下载" / source.name
+        (exe.parent / "local").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, exe)
+        need(sha(exe.read_bytes()) == sha(source.read_bytes()), "下载样本与实际候选不同")
+        Path(str(exe) + ":Zone.Identifier").write_bytes(ZONE)
+        self.downloads[key] = exe
 
     def start(self, key, act, game=None):
         tmp = self.box / "tmp"
@@ -230,11 +241,20 @@ class Game:
         before = self.tree()
         directories = sorted(str(p.relative_to(self.g)) for p in self.g.rglob("*") if p.is_dir()) if refuse else []
         mine = self.precious() if key in ("N", "Zn") else None
+        if key in self.downloads:
+            need(Path(str(self.downloads[key]) + ":Zone.Identifier").read_bytes() == ZONE, "运行前缺少下载标记")
         p = self.start(key, act, game)
         out, err = (x.decode("utf-8-sig", "replace").strip() for x in p.communicate(timeout=55))
         text = err if key[0] != "Z" else out + err
         after = self.tree()
-        event(self, key, act, p.returncode, before, after, text, expected=refuse)
+        origin = {}
+        if key in self.downloads:
+            exe = self.downloads[key]
+            need(Path(str(exe) + ":Zone.Identifier").read_bytes() == ZONE, "下载标记丢失")
+            origin = dict(zone=3, executable=sha(exe.read_bytes()))
+        event(self, key, act, p.returncode, before, after, text, expected=refuse, **origin)
+        if key in ("N", "Zn") and p.returncode == 0:
+            notice_paths(self, text, before, after)
         if act == "check":
             need(before == after, "检查修改了目录")
         self.said.append(text)
@@ -680,6 +700,12 @@ for title, prepare in SETUPS.items():
             if via and g.run(via):
                 shutil.rmtree(g.box, True)
                 continue      # 旧工具自己不肯装，这条路走不到
+            from_a3 = title == "配置带 BOM 和别的节" and via == "A3"
+            if from_a3:
+                # 旧版去掉 BOM，按 UTF-8 读写整份并改动了别的节。固定旧版实际输出，不能用任意修改冒充。
+                need(original[INI] == "b46e9f1e5406b21448cf233c5658270b322460be30373a39f0616cc506ec34f2" and sha(g.read(INI)) == "442a598019a111ff612804d2f114280a20ee37df26a875c65be71e0e275efea6",
+                     "未复现原 beta.3 写入的配置")
+                written = g.read(INI)
             # 已发布的 beta.3 自己先吞掉空配置，按旧操作前后树单独存证。没有这个实物证据就不能减免。
             if via == "A3" and original.get(INI) == sha(b"") and sha(b"") not in g.tree().values():
                 need(g.has(INI) and g.read(INI) != b"" and not g.has(INI + ".zhcn-backup"), "旧版丢件现场不符")
@@ -700,9 +726,13 @@ for title, prepare in SETUPS.items():
                 if via == "Zn" and title == "配置写坏了":
                     need(saved.read_bytes() == b"what is this", "移开的原件变了")
                     event(g, "player", "follow-notice", 0, now, now, "重试后核对目录外原件", outside={INI: sha(saved.read_bytes())})
-                # 只有别的插件还要用引导时，才不放回去，但要说
+                # 能确认归属时恢复原件。无法区分换代或旧版改写时，按两条提示分别核对现件和原件。
                 moved = [f for f, h in original.items() if now.get(f) != h]
-                if other and moved:
+                if (from_a3 or via in (None, "A3") and title in ("5.4.23.6 缺 winhttp、旧配置", "配置写坏了")):
+                    wanted = written if from_a3 else loader()[INI]
+                    need(moved == [INI] and g.read(INI) == wanted and reported_backup(g, g.said[-1])
+                         and sha(g.read(INI + ".zhcn-backup")) == original[INI], "未按提示分别保留现件和原配置")
+                elif other and moved:
                     need(all(f in (INI, PROXY) or f.startswith("BepInEx/core") for f in moved) and (via or all(sha(g.read(f + ".zhcn-backup") or b"") == original[f] for f in moved) and ".zhcn-backup" in g.said[-1]), f"没放回也没说 {moved}")
                 elif not via or via == "A3":
                     need(not moved, f"没放回原位 {moved}")
@@ -889,6 +919,55 @@ def _():
         need(not g.has(PROXY) and not g.has("changelog.txt") and not g.has(".doorstop_version"), "根目录没清干净")
 
 
+def notice_paths(g, text, before, after):
+    """逐条读回显示的路径。保留清单按操作后核对，另存、放回或明确说没动的还要能追溯原件。"""
+    shown = set()
+    for line in text.splitlines():
+        action, _, value = line.partition(" ")
+        source = None
+        if action == "原来的" and " 另存到了 " in value:
+            source, value = value.split(" 另存到了 ", 1)
+            source = source.replace("\\", "/")
+        elif action == "以前另存过的文件在":
+            folder = value.removesuffix("，确认用不到再删")
+            need(Path(folder) == g.g / KEPT and any(p.startswith(KEPT + "/") for p in after), f"提示的保留目录无文件 {line}")
+            continue
+        elif action not in ("保留了现在的", "安装前的那份在", "未能核对的备份在", "放回了安装前的", "最小化静音设置留在"):
+            # 其余路径包括共用引导的保留清单和汉化设置。另一工具的清单可能刚完成移交。
+            start = line.find(str(g.g) + os.sep)
+            if start < 0:
+                continue
+            action, value = None, line[start:]
+        path = Path(value)
+        need(path.is_absolute() and path.is_relative_to(g.g) and ".." not in path.parts, f"提示位置不在本游戏目录 {line}")
+        name = path.relative_to(g.g).as_posix()
+        need(name not in shown, f"同一文件提示了两次 {line}")
+        shown.add(name)
+        data = g.read(name)
+        need(data is not None and sha(data) == after.get(name), f"提示文件找不到或内容不符 {line}")
+        if not action:
+            continue
+        if source:
+            need(name.startswith(KEPT + "/") and name.split("/", 2)[-1] == source and not source.startswith(KEPT + "/")
+                 and name not in before, f"原相对路径不符或盖了原有副本 {line}")
+            originals = (source, source + ".zhcn-backup")
+        elif action == "放回了安装前的":
+            originals = (name + ".zhcn-backup", name)
+        else:
+            originals = (name,)
+        h = after[name]
+        need(any(before.get(n) == h for n in originals)
+             or any(p.startswith(KEPT + "/") and p.endswith("/" + originals[-1]) and v == h for p, v in before.items()),
+             f"提示的内容与操作前不一致 {line}")
+
+
+def reported_backup(g, text):
+    """现件和安装前原件都应按提示中的完整路径读得出来，并由各自用例核对字节。"""
+    lines = text.splitlines()
+    return all(lines.count(prefix + str(g.g / name)) == 1 and g.has(name) for prefix, name in (
+        ("保留了现在的 ", INI), ("安装前的那份在 ", INI + ".zhcn-backup")))
+
+
 @case("玩家换掉或改过装好的文件", "七-2", "八-8")
 def _():
     other = pe(0x8664, "别家的代理".encode())
@@ -921,10 +1000,16 @@ def _():
         g = Game()      # 原来的配置被打开后又加了内容
         g.own(INI, OFF), g.run(z) if z else None
         g.run("N"), g.play(), g.own(INI, g.read(INI) + b"# added\r\n"), g.mine.setdefault(sha(OFF), INI)
+        edited = g.read(INI)
         g.run("N"), g.run("N", "uninstall"), g.kept()
         if z:
             need(g.run(z, "uninstall") == 0, g.log[-1])
-        g.done(), need(z == "Zn" or g.read(INI) == OFF, "没换回原来的配置")      # 汉化 beta.3 自己的规矩：留改过的，原件另存
+        g.done()
+        if z == "Z1":
+            need(g.read(INI) == OFF, "旧版没换回原配置")
+        else:
+            need(g.read(INI) == edited and g.read(INI+".zhcn-backup") == OFF, "安装后修改的配置和原件没有同时保留")
+            need(reported_backup(g, g.said[-1]), "缺少旁件提示")
         g = Game()      # 自己装的配置改了几行，改了一个组件
         g.run("N"), g.own(INI, g.read(INI) + b"# added\r\n"), g.own("BepInEx/core/0Harmony20.dll", b"changed"), g.own("changelog.txt", b"my changelog")
         g.run("N"), g.kept(), g.run("N", "uninstall"), g.done()
@@ -1224,8 +1309,12 @@ def _():
         for k in ("N", z) if first == "N" else (z, "N"):
             rc = g.run(k, "uninstall")
             need(rc == 0 or not isinstance(rc, int), g.log[-1])
-        # 助手先走的话由汉化放回。汉化 beta.3 自己的规矩是留改过的那份，原件另存
-        g.done(), need(z == "Zn" and first == "N" or g.read(INI) == OFF, "没放回玩家的配置\n" + "\n".join(g.log))
+        g.done()
+        if first == "N" and z in ("Z1","Z2"):
+            need(g.read(INI) == OFF, "旧汉化没放回原件")
+        else:
+            need(g.read(INI) == OFF.replace(b"false", b"true") + b"# note\r\n" and g.read(INI+".zhcn-backup") == OFF
+                 and reported_backup(g, g.said[-1]), f"玩家修改过的配置或原件有误 {z} {first}\n" + "\n".join(g.log))
 
 
 @case("5.4.21 整套换新后，分两次卸助手", "甲-4", "甲-8")
@@ -1238,8 +1327,12 @@ def _():
         g.drop(other), g.mine.pop(sha("别的插件".encode()))
         for _ in range(1 + again):
             g.run("N"), g.play(True)
+            restored = {n: g.read(n + ".zhcn-backup") for n in loader("x64") if g.has(n + ".zhcn-backup")}
             text = g.run("N", "uninstall")
-        need("说不准" not in "".join(g.said), g.said), g.back(), need(not g.has(PROXY) and "放回了你原来的" in text and "core（18 个文件）" in text, text), g.done(clean=False)
+            need(not g.has(PROXY) and CORE in restored and "BepInEx/core/BepInEx.Preloader.dll" in restored, text)
+            for n, raw in restored.items():
+                need(raw == g.read(n) and "放回了安装前的 " + str(g.g / n) in text.splitlines(), f"整套恢复缺少原件或路径 {n}")
+        need("说不准" not in "".join(g.said), g.said), g.back(), g.done(clean=False)
 
 
 for d in ("plugins", "config", "cache", "core", "patchers"):
@@ -1274,6 +1367,22 @@ for d in ("plugins", "config", "cache", "core", "patchers"):
         need(not (inside and d in ("plugins", "patchers")) or g.has(PROXY), "别的插件还要用引导")
 
 
+@case("保留目录刚建完就中断", "recover")
+def _():
+    g = Game()
+    empty = g.path(KEPT + "/20261228-000000/" + A + "runtime")
+    empty.mkdir(parents=True)
+    for act in ("install", "uninstall"):
+        need("以前另存过的文件在" not in g.run("N", act), "空目录被提示有备份")
+    existing = KEPT + "/20261228-000000/" + RUN
+    g.own(existing, b'{"kept":1}')
+    for act in ("install", "uninstall"):
+        text = g.run("N", act)
+        need("以前另存过的文件在 " + str(g.g / KEPT) in text, "已有保存内容却没告诉玩家位置")
+        need(g.read(existing) == b'{"kept":1}', "改动了旧保留目录里的文件")
+    g.kept()
+
+
 @case("手动删掉助手文件夹", "甲-6", "甲-8", "乙-10")
 def _():
     for again in (False, True):
@@ -1281,8 +1390,11 @@ def _():
         g.run("N"), g.play(), shutil.rmtree(g.g / A)
         g.run("N") if again else None
         text = g.run("N", "uninstall")
-        # 没有记录就分不清是谁装的。留着，但要说怎么删
-        need(("助手已卸载" if again else "不用卸") in text and "先移出 winhttp.dll 和 doorstop_config.ini" in text, text)
+        # 没有归属证据时保留现状。只提示移开代理，不能让玩家一并移走自己的配置。
+        need(("助手已卸载" if again else "不用卸") in text and "先移出 winhttp.dll。" in text, text)
+        # 配置可以出现在原位保留清单里，但不能列入需要移走的文件。
+        need(all(INI not in line or line == "保留了现在的 " + str(g.g / INI) for line in text.splitlines()), text)
+        need(all(g.read(f) == loader()[f] for f in (PROXY, INI, CORE)), "移走或改了未确认归属的引导")
         g.done(clean=False)
 
 
@@ -1522,6 +1634,46 @@ def _():
         need(sha(old) in g.tree().values(), "旧汉化最后卸载后找不到另存文件")
 
 
+# 从真实旧安装中断记录复原。旧清单已写入，但插件仍在暂存名下，不能据此认领现有整套引导。
+def staged_config(g):
+    return (g.has(REC) and not g.has(DLL) and g.has(DLL+".zhcn-new")
+            and g.read(CORE) == loader()[CORE] and g.read(PROXY) == loader()[PROXY]
+            and g.read(INI) == loader()[INI] and g.read(INI+".zhcn-backup") == OFF)
+
+
+def recover_staged_config(g):
+    """旧版覆盖玩家的自定义配置后中断。确认两件原位保留、提示准确，再照说明放回。"""
+    notice = g.said[-1]
+    kept = INI + ".zhcn-backup"
+    need("没有记录能确认" in notice and reported_backup(g, notice), "缺少归属说明或两份配置路径")
+    need(g.read(INI) == loader()[INI] and g.read(kept) == OFF and not g.has(DLL), "现件、备份或卸载不符")
+    need(g.read(PROXY) == loader()[PROXY] and g.read(CORE) == loader()[CORE], "归属不明的引导被删除")
+    before = g.tree()
+    saved = g.box / "保留现用配置.ini"
+    g.path(INI).rename(saved)
+    g.path(kept).rename(g.path(INI))
+    need(g.read(INI) == OFF and saved.read_bytes() == loader()[INI], "按说明移出当前配置、放回原件失败")
+    event(g, "player", "follow-notice", 0, before, g.tree(), "旧助手换入 DLL 前被打断，照提示保留现件并放回自定义配置",
+          outside={INI:sha(saved.read_bytes())})
+
+
+@case("旧助手已写清单但尚未换入插件", "recover", "older")
+def _():
+    g = Game()
+    g.own(INI, OFF)
+    g.run("A1")
+    # 保持旧 EXE、DLL、清单及组件原字节，仅把尚未完成的改名步骤放回中断点。
+    g.path(DLL).rename(g.path(DLL+".zhcn-new"))
+    for name in ("Mono.Cecil.Rocks.dll", "MonoMod.RuntimeDetour.dll", "MonoMod.RuntimeDetour.xml", "MonoMod.Utils.dll", "MonoMod.Utils.xml"):
+        part = "BepInEx/core/" + name
+        g.path(part).rename(g.path(part + ".zhcn-new"))
+    g.put(INI+".zhcn-old", OFF)
+    need(staged_config(g), "旧助手中断现场不符")
+    g.run("N"), g.play(True), g.run("N", "uninstall")
+    recover_staged_config(g)
+    g.kept()
+
+
 # ── 旧版自己中断过 ──
 for key, act in itertools.product(("A1", "A3", "A8", "Z1"), ("install", "uninstall")):
     @case(f"旧版中断过再换新版 {key} {act}", "七-1残留", "七-5", "七-7", "四-严重2", "八-1", "八-11")
@@ -1535,6 +1687,7 @@ for key, act in itertools.product(("A1", "A3", "A8", "Z1"), ("install", "uninsta
             if act == "uninstall":
                 g.run(key), g.play(True)
             hits += kill(g, key, act, rnd)
+            staged = own and key in ("A1", "A3") and act == "install" and staged_config(g)
             now = set(g.tree().values())
             g.mine = {h: n for h, n in g.mine.items() if h in now}
             if i % 3 == 1:
@@ -1551,6 +1704,8 @@ for key, act in itertools.product(("A1", "A3", "A8", "Z1"), ("install", "uninsta
                 if own:
                     if "不是汉化装的" in g.said[-1]:
                         legacy_config(g, OFF)
+                    elif staged and g.read(INI) != OFF:
+                        recover_staged_config(g)
                     g.back(INI)
             except Wrong as e:
                 raise Wrong(f"{key} {act} {own}：{e}\n" + "\n".join(g.log))
@@ -1862,7 +2017,12 @@ def _():
         need(KEPT in text, text)
         g.run("N"), g.run("N","uninstall")
         for path,data in pre.items():
-            need(g.read(path) == data or any(f.startswith(KEPT + "/") and f.endswith("/" + path) and g.read(f) == data for f in g.tree()), "没按原位置保留 " + path)
+            stored = [f for f in g.tree() if f.startswith(KEPT + "/") and f.endswith("/" + path) and g.read(f) == data]
+            need(g.read(path) == data or stored, "没按原位置保留 " + path)
+            need(all(f.split("/", 2)[-1] == path for f in stored), "保留目录嵌套，原相对路径有误 " + path)
+            if path in (DLL, DLL + ".aga-new"):
+                need(len(stored) == 1 and f"原来的 {Path(path)} 另存到了 {g.g / stored[0]}" in text.splitlines(),
+                     "同名临时件与插件须分别另存、各给出真实位置 " + path)
         need(g.read(INI) == pre[INI] and g.read(LOG) == b"" and g.read(CFG) == b"", "空原件原位还原不全")
 
 
@@ -1898,6 +2058,327 @@ def _():
             saved = [p for p in g.tree() if p.startswith(KEPT+"/") and p.endswith("/"+path) and g.read(p)==data]
             need(len(saved)==1 and KEPT in "".join(g.said), "未按原相对路径另存旧汉化可能删除的用户文件 " + path)
 
+
+
+
+# 同一份短旧配置，最初写给旧引导或写给新引导，最后可能完全无法从当前文件区分。
+# 只有开关被改、写入工具短模板、工具自身安装了核心时，才能按各自已知写法复原。
+for title, version, ini, missing_proxy, cover in (
+    ("旧套新配置", "x64", OFF, False, False),
+    ("新套旧配置缺代理", "new", OFF_OLD, True, False),
+    ("新套旧配置", "new", OFF_OLD, False, False),
+    ("旧套短配置后换成新套", "x64", OFF_OLD, False, True),
+    ("旧套缺目标行", "x64", b"[UnityDoorstop]\r\nenabled=false\r\n", False, False),
+    ("新套缺目标行", "new", b"[General]\nenabled=false\n", False, False),
+):
+    @case("配置归属 " + title, "preinstalled")
+    def _(version=version, ini=ini, missing_proxy=missing_proxy, cover=cover):
+        g = Game()
+        old = loader(version).copy()
+        if missing_proxy:
+            old.pop(PROXY)
+        old[INI] = ini
+        for p,b in old.items():
+            g.own(p,b)
+        for _ in range(2):
+            g.run("N")
+            g.bootable()
+        if cover:
+            for p,b in loader().items():
+                g.own(p,b)
+        notice = g.run("N","uninstall")
+        expected = loader() if cover else old
+        if version == "new" or cover:
+            expected = {**expected, INI:loader()[INI]}
+            need(g.read(INI+".zhcn-backup") == ini and reported_backup(g, notice), "没有保留原件或说明原件位置")
+        else:
+            need(not g.has(INI+".zhcn-backup"), "配置已放回，不能再留多余的旁件")
+        need(g.has(PROXY) != missing_proxy, "没有按原归属处理缺失的启动代理")
+        need(not g.has(DLL), "卸载后还有助手插件")
+        g.kept()
+        need(all(g.read(p) == b for p,b in expected.items()), "现用配置或引导与预期不符")
+
+
+def preinstalled_order(version, issue, order, remove):
+    g = Game()
+    original = loader(version).copy()
+    if issue == "补齐":
+        original.pop("BepInEx/core/MonoMod.Utils.dll")
+    else:
+        off, count = re.subn(rb"(?im)^([ \t]*enabled[ \t]*=[ \t]*)true\b", rb"\g<1>false", original[INI])
+        need(count == 1 and off != original[INI], "夹具中未找到唯一的启用开关")
+        original[INI] = off
+    for p,b in original.items():
+        g.own(p,b)
+    for tool in order:
+        g.run(tool)
+        g.bootable(Z+"AliceGearZhCN.dll" if tool=="Zn" else DLL)
+        need(issue == "补齐" or g.read(CORE) == original[CORE], "换掉了玩家原本完整的核心")
+    expected = original
+    if issue == "换代":
+        expected = loader("new" if version == "x64" else "x64")
+        for p,b in expected.items():
+            g.own(p,b)
+    for i,tool in enumerate(remove):
+        g.run(tool,"uninstall")
+        if issue == "换代":
+            need(all(g.read(p) == b for p,b in expected.items()), "卸载动了玩家后来覆盖的整套引导")
+        if i+1 < len(remove):
+            peer = remove[i+1]
+            need(good_zh(g) if peer=="Zn" else g.has(DLL) and sha(g.read(DLL)) == Game.plugin, "保留方载荷有变化")
+            g.bootable(Z+"AliceGearZhCN.dll" if peer=="Zn" else DLL)
+    result = g.tree()
+    changed = [p for p,b in expected.items() if result.get(p) != sha(b)]
+    extra = []
+    if issue == "换代":
+        need(g.read(INI+".zhcn-backup") == original[INI] and reported_backup(g, g.said[-1]), "换代后缺原件或原件位置提示")
+    for p,h in result.items():
+        if p in expected or p in g.base:
+            continue
+        if issue == "换代" and (p == INI+".zhcn-backup" or p in original and h == sha(original[p])):
+            continue
+        # 另存原件必须确有告知，且相对路径和文件摘要均对应安装前的那一件。
+        parts = p.split("/",2)
+        if len(parts) == 3 and parts[0] == KEPT and KEPT in "\n".join(g.said) and parts[2] in original and sha(original[parts[2]]) == h:
+            continue
+        extra.append(p)
+    need(not changed and not extra, f"原件变化 {changed}，残留 {extra}")
+    g.kept()
+
+
+orders = [(("N",), ("N",))]
+if HAS_ZN:
+    orders.append((("Zn",), ("Zn",)))
+    orders.extend(itertools.product(itertools.permutations(("N","Zn")), repeat=2))
+
+for issue,version,(order,remove) in itertools.product(("停用","补齐","换代"), ("x64","new"), orders):
+    title = issue + ("5.4.21" if version == "x64" else "5.4.23.6")
+    @case(f"预装 {title} {'-'.join(order)} 卸 {'-'.join(remove)}", "preinstalled")
+    def _(version=version, issue=issue, order=order, remove=remove):
+        preinstalled_order(version, issue, order, remove)
+
+
+for installer in (("N", "Zn") if HAS_ZN else ("N",)):
+    @case("整套盖回后按路径核对多份备份 " + installer, "preinstalled")
+    def _(installer=installer):
+        g = Game()
+        g.bepinex("x64", PROXY)
+        g.run(installer)
+        original = loader("x64")
+        saved = {p+".zhcn-backup": b for p,b in original.items() if g.has(p+".zhcn-backup")}
+        need(len(saved) > 5 and g.read(CORE) == loader()[CORE], "没有形成整套临时替换")
+        g.bepinex("x64")
+        g.run(installer, "uninstall")
+        lines = g.said[-1].splitlines()
+        need("游戏里的 BepInEx 已经换过，没有动它" in lines and f"等 {len(saved)} 个" in lines, "未说明完整备份数量 " + g.said[-1])
+        shown = [p for p in saved if str(g.g / p) in lines]
+        need(len(shown) == 5, "未列出前五份备份的完整路径")
+        need(all(g.read(p) == b for p,b in {**original, **saved}.items()), "覆盖后卸载动了现件或备份")
+        need(not g.has(DLL) and not g.has(Z+"AliceGearZhCN.dll"), "还有可加载的工具插件")
+        g.kept()
+
+SHORT = OFF_OLD.replace(b"false", b"true")
+PRELOAD = "BepInEx/core/BepInEx.Preloader.dll"
+SHARED = ("BepInEx/core/MonoMod.Utils.dll", "BepInEx/core/Mono.Cecil.dll")
+
+
+def verify_user_loader(g, original):
+    """原件必须仍在原处，或已提示另存到同一相对路径，文件内容不变。"""
+    for name, data in original.items():
+        if g.read(name) != data:
+            copies = [n for n, h in g.tree().items() if n.startswith(KEPT+"/") and n.endswith("/"+name) and h == sha(data)]
+            need(copies and KEPT in "\n".join(g.said), "原件不在原位也没有可靠副本 " + name)
+    need(not g.has(DLL) and not g.has(Z+"AliceGearZhCN.dll"), "卸载后还有活动插件")
+    g.kept()
+
+
+# 旧代理读短模板，新代理读整模板。归属、代理和备份三者要一起看。
+for mode in ("缺配置", "同字节已有", "原有旧配置后换短", "新写法原件", "自定义变更", "换成另一代", "短模板旁有备份"):
+    for order, remove in orders:
+        @case(f"短配置 {mode} {'-'.join(order)} 卸 {'-'.join(remove)}", "preinstalled")
+        def _(mode=mode, order=order, remove=remove):
+            g = Game()
+            before = loader("x64").copy()
+            old_config = before.pop(INI)
+            original = {"同字节已有": SHORT, "原有旧配置后换短": old_config,
+                        "新写法原件": OFF, "短模板旁有备份": OFF_OLD}.get(mode)
+            if original is not None:
+                before[INI] = original
+            for name, data in before.items():
+                g.own(name, data)
+            for tool in order:
+                g.run(tool)
+                g.bootable(DLL if tool == "N" else Z+"AliceGearZhCN.dll")
+            if mode == "自定义变更":
+                g.own(INI, g.read(INI) + b"# custom\r\n")
+            elif mode == "换成另一代":
+                g.own(INI, loader()[INI] if g.read(INI) == SHORT else SHORT)
+            elif mode == "原有旧配置后换短":
+                g.own(INI, SHORT)
+            if mode in ("自定义变更", "换成另一代", "原有旧配置后换短"):
+                before[INI] = g.read(INI)
+            for tool in remove:
+                g.run(tool, "uninstall")
+            need(g.read(INI) == before.get(INI), "配置未按原归属处理 " + str((mode, order, remove)))
+            need(not g.has(INI+".zhcn-backup"), "多余配置旁件")
+            need(all(g.read(p) == b for p, b in before.items()), "原件未还原")
+            verify_user_loader(g, before)
+
+
+for issue, (order, remove) in itertools.product(("全零", "截断"), orders):
+    @case(f"预加载器{issue} {'-'.join(order)} 卸 {'-'.join(remove)}", "preinstalled")
+    def _(issue=issue, order=order, remove=remove):
+        g = Game()
+        first = loader().copy()
+        raw = first[PRELOAD]
+        first[PRELOAD] = bytes(len(raw)) if issue == "全零" else raw[:len(raw)//2]
+        for n, data in first.items():
+            g.own(n, data)
+        for tool in order:
+            g.run(tool)
+            g.bootable(DLL if tool == "N" else Z+"AliceGearZhCN.dll")
+            need(g.read(PRELOAD) == raw, "现代预加载器没有补好")
+        for tool in remove:
+            g.run(tool, "uninstall")
+        verify_user_loader(g, first)
+        need(all(g.read(n) == data for n, data in first.items() if n != PRELOAD), "处理一个损坏件却改动了其他原件")
+
+
+for broken, (order, remove) in itertools.product(SHARED, orders):
+    @case(f"坏件后盖 {broken.split('/')[-1]} {'-'.join(order)} 卸 {'-'.join(remove)}", "preinstalled")
+    def _(broken=broken, order=order, remove=remove):
+        old = loader("x64")
+        need(old[broken] == loader()[broken], "必须用两代同字节的组件")
+        for again in (False, True):
+            g = Game()
+            g.bepinex("x64")
+            bad = bytes(len(old[broken]))
+            g.own(broken, bad)
+            for tool in order:
+                g.run(tool)
+            need(g.read(broken) == old[broken] and g.read(CORE) == loader()[CORE], "未形成整套替换现场")
+            g.bepinex("x64")
+            if again:
+                g.run(order[0])
+            for tool in remove:
+                g.run(tool, "uninstall")
+                need(all(g.read(n) == data for n, data in old.items()), f"把后来装好的组件换回了损坏件 {broken} 重装 {again}")
+            verify_user_loader(g, {**old, broken:bad})
+
+
+for held in (CORE, "BepInEx/core/HarmonyXInterop.dll", PROXY):
+    @case("整套替换中途卸载 " + held.split("/")[-1], "recover")
+    def _(held=held):
+        g = Game()
+        original = loader("x64").copy()
+        original[SHARED[0]] = bytes(len(original[SHARED[0]]))
+        for n, data in original.items():
+            g.own(n, data)
+        lock = Hold(g.path(held), share=1)
+        try:
+            g.run("N", refuse="写不进去")
+        finally:
+            locked = lock.end()
+        need(locked, "未真正占到指定文件")
+        if held == CORE:
+            need(all(g.read(n) == data for n, data in original.items()), "换入核心之前已改动原件")
+        if held == PROXY:
+            need(g.read(CORE) == loader()[CORE] and g.read(INI) == loader()[INI] and g.read(PROXY) == original[PROXY],
+                 "未停在代理替换前")
+        g.run("N", "uninstall")
+        need(all(g.read(n) == data for n, data in original.items()), "取消安装后没能放回全部原件")
+        need(not [p for p in loader() if p not in original and g.has(p)], "卸载留下了新组件")
+        verify_user_loader(g, original)
+
+
+for original_proxy, count in itertools.product((False, True), (1, 2)):
+    phase = "还原" if original_proxy else "移除"
+    @case(f"卸完代理再占配置 {phase} {count}次", "recover")
+    def _(original_proxy=original_proxy, count=count):
+        g = Game()
+        if original_proxy:
+            old = loader("x64").copy()
+            old[SHARED[0]] = bytes(len(old[SHARED[0]]))
+        else:
+            old = {INI: OFF}
+        for path, data in old.items():
+            g.own(path, data)
+        g.run("N")
+        need(g.read(PROXY) == loader()[PROXY] and g.read(INI) != old[INI], "没有换入启动代理和配置")
+        for _ in range(count):
+            lock = Hold(g.path(INI), share=1)
+            try:
+                g.run("N", "uninstall", refuse="写不进去")
+            finally:
+                locked = lock.end()
+            need(locked and g.read(PROXY) == old.get(PROXY) and g.read(INI+".zhcn-backup") == old[INI],
+                 "没有停在代理已处理、配置尚未还原的中间状态")
+        g.run("N", "uninstall")
+        need(all(g.read(p) == b for p, b in old.items()) and not g.has(INI+".zhcn-backup"), "重试卸载后原件没有归位")
+        verify_user_loader(g, old)
+
+
+# 不能把和另一代模板完全相同的原件当作自己写的配置。
+for gen, (order, remove) in itertools.product(("旧套整模板", "新套短模板"), orders):
+    @case(f"换掉前先备份 {gen} {'-'.join(order)} 卸 {'-'.join(remove)}", "preinstalled")
+    def _(gen=gen, order=order, remove=remove):
+        g = Game()
+        orig = loader("x64" if gen == "旧套整模板" else "new").copy()
+        orig[INI] = loader()[INI] if gen == "旧套整模板" else SHORT
+        for n, b in orig.items():
+            g.own(n, b)
+        for tool in order:
+            g.run(tool)
+            need(g.read(INI+".zhcn-backup") == orig[INI], "未保留原模板 " + tool)
+            g.bootable(DLL if tool == "N" else Z+"AliceGearZhCN.dll")
+        for tool in remove:
+            g.run(tool, "uninstall")
+        if gen == "旧套整模板":
+            need(g.read(INI) == orig[INI] and not g.has(INI+".zhcn-backup"), "没有按原样放回整模板")
+        else:
+            need(g.read(INI) == loader()[INI] and g.read(INI+".zhcn-backup") == SHORT
+                 and reported_backup(g, g.said[-1]), "未保留现有整模板与原短模板，或缺位置提示")
+        verify_user_loader(g, orig)
+
+
+# 有的旧版只把配置列进 backup，未在 loader 中重复登记。直接卸、升后再卸两种路径都要恢复开关。
+for owner, (tpl, version) in itertools.product(("A1", "A3", "A4", "A8", "Adev"), (("整", "new"), ("短", "x64"), ("官方", "x64"))):
+    @case("同版预置关 " + owner + " " + tpl, "older")
+    def _(a=owner, tpl=tpl, version=version):
+        for direct in (True, False):
+            g = Game()
+            original = loader(version).copy()
+            if tpl == "短":
+                original[INI] = OFF_OLD
+            else:
+                original[INI], n = re.subn(rb"(?im)^([ \t]*enabled[ \t]*=[ \t]*)true\b", rb"\g<1>false", original[INI])
+                need(n == 1, "夹具中未找到唯一的启用开关")
+            for p, b in original.items():
+                g.own(p, b)
+            g.run(a)
+            if not direct:
+                g.run("N")
+            g.run("N", "uninstall")
+            changed = [p for p, b in original.items() if g.read(p) != b]
+            need(not changed, f"{a} 直接卸载 {direct} 还原后变化 {changed}")
+            verify_user_loader(g, original)
+
+
+ZONE = b"[ZoneTransfer]\r\nZoneId=3\r\n"
+for tool, version in itertools.product(("N", "Zn") if HAS_ZN else ("N",), ("x64", "new")):
+    @case("浏览器下载后使用 " + tool + " " + version, "preinstalled")
+    def _(tool=tool, version=version):
+        g = Game()
+        g.bepinex(version)
+        g.downloaded(tool)
+        for action in ("install", "check", "install"):
+            g.run(tool, action)
+            g.bootable(DLL if tool == "N" else Z+"AliceGearZhCN.dll")
+            need(all(g.read(n) == data for n, data in loader(version).items()), "操作中替换了原件")
+        g.run(tool, "uninstall")
+        need(all(g.read(n) == data for n, data in loader(version).items()), "动了玩家预装的引导")
+        need(not g.has(DLL) and not g.has(Z+"AliceGearZhCN.dll"), "没有卸掉插件")
+        g.kept()
 
 
 def overlay_order(order, remove):
@@ -2076,7 +2557,12 @@ if HAS_ZN:
         g = Game()
         SETUPS["配置写坏了"](g)
         g.run("N"), g.run("N", "uninstall")
-        need(g.read(INI) == b"what is this", "未放回原配置")
+        need(g.read(INI) == loader()[INI] and g.read(INI+".zhcn-backup") == b"what is this"
+             and reported_backup(g, g.said[-1]), "已修好配置和损坏原件没有分别保留")
+        g.done(clean=False)
+        # 让汉化独立遇到损坏的原件，不能把另一路留在原位的可用配置当成故障。
+        g = Game()
+        SETUPS["配置写坏了"](g)
         g.zh_retry("install", INI)
         g.bootable(Z+"AliceGearZhCN.dll")
         g.run("Zn", "uninstall")
@@ -2087,9 +2573,12 @@ if HAS_ZN:
         SETUPS["5.4.23.6 缺 winhttp、旧配置"](g)
         need(g.run("A3") == 0 and g.read(PROXY) == loader()[PROXY], "未装入历史代理")
         g.put(PROXY, b"x" * 99)
-        g.run("N", "uninstall")
+        notice = g.run("N", "uninstall")
+        need(reported_backup(g, notice) and g.read(INI) == loader()[INI] and g.read(INI + ".zhcn-backup") == OFF_OLD,
+             "旧启动配置和当前可用配置没有按提示分别保留")
         g.zh_retry("uninstall", PROXY)
-        g.back()
+        g.back(*(n for n in g.mine.values() if n != INI))
+        need(g.read(INI) == loader()[INI] and g.read(INI + ".zhcn-backup") == OFF_OLD, "重试动了配置或原件")
         g.check_outside()
 
     for action, first in itertools.product(("install", "uninstall"), ("N", "Zn")):
@@ -2180,7 +2669,7 @@ def event(g, key, act, code, before, after, text, **extra):
     else:
         trace.count += 1
     if getattr(trace, "file", None):
-        row = dict(game=g.box.name, installer=key, action=act, exit=code, before=before, after=after,
+        row = dict(scenario=trace.scenario, game=g.box.name, installer=key, action=act, exit=code, before=before, after=after,
                    detail=text.replace(str(work), "临时目录"), **extra)
         trace.file.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
 
@@ -2272,6 +2761,7 @@ def main():
     def one(name):
         t = time.time()
         index = list(CASES).index(name) + 1
+        trace.scenario = name
         trace.count = trace.notes = trace.launched = 0
         trace.file = gzip.open(args.evidence / f"{index:03}.jsonl.gz", "wt", encoding="utf8", compresslevel=1) if args.evidence else None
         try:

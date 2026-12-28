@@ -173,7 +173,65 @@ def evidence_step(path, group):
                 observations=notes, stopped=stopped, refusals=refused, interruptedWrites=exceptions)
 
 
-def coverage(evidence, results, total, commands, joint):
+def loader_cases(samples, evidence, joint, executables):
+    """按实际执行顺序、返回值和下载样本身份核实。不能用同顺序的另一条回放充数。"""
+    def check(title, expected, *, blocked_at=(), download=None):
+        require(title in samples, "没有覆盖 " + title)
+        sample = samples[title]
+        with gzip.open(evidence / sample["file"], "rt", encoding="utf8") as stream:
+            rows = [json.loads(line) for line in stream]
+        actual = [(r["installer"], r["action"]) for r in rows]
+        require(actual == expected and all(r.get("scenario") == title for r in rows), "场景或执行顺序不符 " + title)
+        for i, row in enumerate(rows):
+            refused = i in blocked_at
+            require(row["exit"] == (4 if refused else 0) and row.get("expected") == ("写不进去" if refused else None),
+                    "退出码或拒绝原因不符 " + title)
+            if download:
+                require(row.get("zone") == 3 and row.get("executable") == executables[download],
+                        "下载标记或可执行文件摘要不符 " + title)
+        return title
+
+    cases = []
+    for setting in ("旧套新配置", "新套旧配置缺代理", "新套旧配置", "旧套短配置后换成新套", "旧套缺目标行", "新套缺目标行"):
+        cases.append(check("配置归属 " + setting, [("N", "install")] * 2 + [("N", "uninstall")]))
+    orders = [("N", "N")]
+    if joint:
+        orders.append(("Zn", "Zn"))
+        pairs = ("N-Zn", "Zn-N")
+        orders.extend((first, last) for first in pairs for last in pairs)
+    for first, last in orders:
+        install = [(t, "install") for t in first.split("-")]
+        remove = [(t, "uninstall") for t in last.split("-")]
+        run = install + remove
+        suffix = f" {first} 卸 {last}"
+        for issue in ("停用", "补齐", "换代"):
+            for version in ("5.4.21", "5.4.23.6"):
+                cases.append(check(f"预装 {issue}{version}" + suffix, run))
+        for mode in ("缺配置", "同字节已有", "原有旧配置后换短", "新写法原件", "自定义变更", "换成另一代", "短模板旁有备份"):
+            cases.append(check("短配置 " + mode + suffix, run))
+        for title in ("预加载器全零", "预加载器截断", "换掉前先备份 旧套整模板", "换掉前先备份 新套短模板"):
+            cases.append(check(title + suffix, run))
+        for target in ("MonoMod.Utils.dll", "Mono.Cecil.dll"):
+            cases.append(check("坏件后盖 " + target + suffix, run + install + [install[0]] + remove))
+    for f in ("BepInEx.dll", "HarmonyXInterop.dll", "winhttp.dll"):
+        cases.append(check("整套替换中途卸载 " + f, [("N", "install"), ("N", "uninstall")], blocked_at=(0,)))
+    for phase in ("还原", "移除"):
+        for count in (1, 2):
+            steps = [("N", "install")] + [("N", "uninstall")] * (count + 1)
+            cases.append(check(f"卸完代理再占配置 {phase} {count}次", steps, blocked_at=range(1, count+1)))
+    for owner in ("A1", "A3", "A4", "A8", "Adev"):
+        for name in ("整", "短", "官方"):
+            steps = [(owner, "install"), ("N", "uninstall"), (owner, "install"), ("N", "install"), ("N", "uninstall")]
+            cases.append(check(f"同版预置关 {owner} {name}", steps))
+    for tool in (("N", "Zn") if joint else ("N",)):
+        cases.append(check("整套盖回后按路径核对多份备份 " + tool, [(tool, "install"), (tool, "uninstall")]))
+        for version in ("x64", "new"):
+            steps = [(tool, act) for act in ("install", "check", "install", "uninstall")]
+            cases.append(check(f"浏览器下载后使用 {tool} {version}", steps, download=tool))
+    return cases
+
+
+def coverage(evidence, results, total, commands, joint, executables):
     root = Path(__file__).resolve().parents[1]
     path = root / "tests/upgrade-cases.json"
     table = root / "src/Launcher/known-files.txt"
@@ -210,6 +268,7 @@ def coverage(evidence, results, total, commands, joint):
         if joint and key == "edited":
             required.extend(("两新版轮换重装 已修改词库和其他插件", "两新版正常交接 不重复另存设置和运行日志"))
         if key == "preinstalled":
+            required.extend(loader_cases(samples, evidence, joint, executables))
             overlays = [n for n in samples if n.startswith("安装后玩家改装完整旧引导 ")]
             require(len(overlays) == (6 if joint else 1), "没有覆盖后装完整旧引导的所有装卸顺序")
             required.extend(["第三方组件可用或损坏", *overlays])
@@ -230,6 +289,12 @@ def coverage(evidence, results, total, commands, joint):
                     and samples[retry]["observations"] == 6, "汉化冲突未逐项拒绝、重试和核对原件")
             require(sum(n.startswith("双新包中断 ") and row["stopped"] > 0 for n,row in samples.items()) == 4, "双包中断重试覆盖不全")
         if key == "recover":
+            required.append("保留目录刚建完就中断")
+            staged = "旧助手已写清单但尚未换入插件"
+            required.append(staged)
+            require(staged in samples and samples[staged]["installers"] == {"A1":1, "N":2}
+                    and samples[staged]["observations"] == 1 and not samples[staged]["refusals"],
+                    "没有核对旧版清单中断后的两份配置及按说明恢复")
             required.extend(n for n in samples if n.startswith(("随机中断 ", "双新包中断 ")))
         require(all(n in samples and samples[n]["installers"] for n in required), "判例没有真实证据 " + key)
         covered = [k for k, g in groups.items() if key in by_topic and g["title"].startswith(by_topic[key])]
@@ -759,7 +824,10 @@ class Matrix:
         require(result["exe"] == digest(app) and result["plugin"] == self.components["new"] and not result["filter"], "故障复核成品不匹配或跳过了用例")
         require(result["results"] and all(r["ok"] for r in result["results"].values()), "有故障未通过")
         require(result["zn"] == (digest(args.zh_candidate) if args.zh_candidate else None), "实跑的汉化候选不符")
-        index = coverage(self.evidence, result["results"], self.scenarios, self.count, bool(args.zh_candidate))
+        executables = {"N": self.packages["new"]["exe"]}
+        if args.zh_candidate:
+            executables["Zn"] = self.packages["Znew"]["exe"]
+        index = coverage(self.evidence, result["results"], self.scenarios, self.count, bool(args.zh_candidate), executables)
         self.write("coverage", index)
         return dict(groups=len(result["results"]), commands=sum(r["commands"] for r in result["results"].values()),
                     kills=result["kills"], report=digest(report), coverage=digest(self.evidence/"coverage.json"))

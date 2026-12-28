@@ -26,7 +26,8 @@ namespace AliceGearAssistant.Launcher
         const string Core = @"BepInEx\core\BepInEx.dll", Preloader = @"BepInEx\core\BepInEx.Preloader.dll", Proxy = "winhttp.dll", Config = "doorstop_config.ini", Log = @"BepInEx\LogOutput.log";
         const string Fresh = ".aga-new", Backup = ".zhcn-backup", Kept = "AliceGear-保留", Mute = Runtime + @"\resident.json";
         const string NotMine = "没有记录能确认 BepInEx 是助手装的，留着没动。确定没有其他插件在用时，可以先移出 winhttp.dll。BepInEx 文件夹里可能还有你的设置和日志";
-        const string AntiVirus = " 不见了，可能是被杀毒软件隔离了。请查看隔离区或保护历史记录，确认安装包来源可靠后再点“修复”。如果又被移除，请先停下来，把提示截图发给提供安装包的人";
+        static string MissingFile(string action) => " 不见了，可能是被杀毒软件隔离了。请查看隔离区或保护历史记录，确认安装包来源可靠后"
+            + (action == "卸载" ? "再点一次卸载" : "再点“修复”") + "。如果又被移除，请先停下来，把提示截图发给提供安装包的人";
         // BepInEx 运行后自己写的。永远留着现在这份，不拿旧的换
         static readonly string[] loaderLeftovers = { @"BepInEx\config\BepInEx.cfg", Log, @"BepInEx\cache\chainloader_typeloader.dat", @"BepInEx\cache\harmony_interop_cache.dat" };
         // 运行时要往里写的地方
@@ -45,7 +46,8 @@ namespace AliceGearAssistant.Launcher
 
         readonly string root, keep = Kept + "\\" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
         /// <summary>要告诉玩家的：另存了什么，放回了什么，哪里要他自己看一眼。</summary>
-        readonly List<string> saved = new List<string>(), back = new List<string>(), notes = new List<string>();
+        readonly List<(string Original, string Copy)> saved = new List<(string, string)>();
+        readonly List<string> back = new List<string>(), notes = new List<string>();
         /// <summary>正在碰的文件，被占用时好说是哪个。</summary>
         string touching;
 
@@ -94,6 +96,19 @@ namespace AliceGearAssistant.Launcher
         bool Ours(string path) => !Has(path) || Known(path, Bytes(path)) || Same(path, Config) && Switched();
         /// <summary>启动配置只是在玩家原件上打开了开关。</summary>
         bool Switched() => Has(Config + Backup) && new[] { modern, legacy }.Any(f => Text(Config + Backup) != Text(Config) && Enable(Text(Config + Backup), f) == Text(Config));
+        // 启动代理可能在卸载中途放回老版本。只在改动前按当时的清单和代理判断一次。
+        bool InstalledConfig()
+        {
+            if (!Has(Config)) return true;
+            var switched = Switched();
+            // 旧助手替换原配置时可能只登记备份。开关以外逐字节相同，也要与代理代际相符。
+            if (Intact(Config, raw.GetBytes(LegacyConfig))) return ReadsFrom(legacy) && (switched || Claimed(Config));
+            if (!Intact(Config, LoaderFiles[Config])) return switched;
+            // 整套换代时核心最后才放回。配置被占后重试，代理可能已还原或删除。
+            if (Claimed(Core) && Intact(Core, LoaderFiles[Core])) return true;
+            // 完整模板与官方相同。玩家自装核心，原配置错代时，保留可用的现件和原件。
+            return ReadsFrom(modern) && (switched || Claimed(Config) && !Has(Config + Backup));
+        }
         bool Intact(string path, byte[] data) => Has(path) && Bytes(path).SequenceEqual(data);
 
         // 同版官方引导与随包内容完全一样。清单只能认领本目录的文件，丢失或来自别处时以玩家原有为准。
@@ -116,7 +131,7 @@ namespace AliceGearAssistant.Launcher
         }
 
         /// <summary>5.4.21 和更早的 BepInEx。</summary>
-        bool OldLoader => Filled(Preloader) && !Text(Preloader).Contains("Doorstop");
+        bool OldLoader => Usable(Preloader) && !Text(Preloader).Contains("Doorstop");
         bool Usable(string path) => Filled(path) && (Ours(path) || ManagedName(At(path)) != null);
         /// <summary>旧引导配套时原样保留。缺旧代理、旧预加载器或依赖损坏时，先保留原套再换成同一代。</summary>
         bool Unfixable => Theirs() && (OldLoader
@@ -244,10 +259,14 @@ namespace AliceGearAssistant.Launcher
             foreach (var f in LoaderFiles.Keys)
             {
                 // 整套换的时候，和随包一样的也要留，卸载时才放得齐
-                var swap = IsBack(f) || whole && f.StartsWith("BepInEx") && Filled(f) && !(Ours(f) && Has(f + Backup));
-                if (!swap && (!plan.ContainsKey(f) || Ours(f))) continue;
+                // 本来就不会替换的第三方说明等文件不另造旁件。
+                var swap = IsBack(f) || whole && f.StartsWith("BepInEx") && Filled(f)
+                    && (plan.ContainsKey(f) || Ours(f)) && !(Ours(f) && Has(f + Backup));
+                // 和官方包字节相同不等于由我们安装。替换没有登记的玩家文件前先留原件。
+                if (!swap && (!Has(f) || !plan.TryGetValue(f, out var replacement) || Intact(f, replacement))) continue;
+                if (!swap && Claimed(f) && (Same(f, Config) ? InstalledConfig() : Ours(f))) continue;
                 Save(f);
-                // 启动用的两个旁边再留一份，卸载时放回去。坏掉的 winhttp.dll 放回去游戏会打不开，就不留了
+                // 整套替换和两件启动文件还要保留旁备。损坏的 winhttp.dll 只另存，放回去游戏会打不开。
                 if (Same(f, Proxy) ? Machine(f) == 0 : !swap && !Same(f, Config)) continue;
                 // 先前登记过的原件优先，后来改的版本已经另存。
                 if (Restorable(f)) continue;
@@ -262,12 +281,12 @@ namespace AliceGearAssistant.Launcher
             if (!Ours(PluginDll)) Save(PluginDll);
             if (ReleaseVersion.Newer(GameFolder.VersionOf(At(PluginDll)), GameFolder.BundledVersion)) notes.Add("原来的插件比本程序新，已经换成 " + GameFolder.BundledVersion + "。要用新的，请换更新的启动器再点一次安装");
             // 先装插件，最后才换启动代理，避免抢先启用还没写完的组件。
-            foreach (var f in plan.OrderBy(f => Same(f.Key, PluginDll) ? 0 : Same(f.Key, Proxy) ? 2 : 1)) if (!Intact(f.Key, f.Value)) Put(f.Key, f.Value);
+            foreach (var f in plan.OrderBy(f => Same(f.Key, PluginDll) ? 0 : Same(f.Key, Core) ? 1 : Same(f.Key, Proxy) ? 3 : 2)) if (!Intact(f.Key, f.Value)) Put(f.Key, f.Value);
             foreach (var f in Strays()) Take(f);
             if (share) Share();
             // 有时文件刚写入就被隔离，必须回读后再报成功。
             System.Threading.Thread.Sleep(300);
-            if (plan.Concat(LoaderFiles.Where(k => k.Key.EndsWith(".dll") && !Filled(k.Key))).FirstOrDefault(f => !Intact(f.Key, f.Value)).Key is string gone) throw new UserError("安装没有完成：" + gone + AntiVirus);
+            if (plan.Concat(LoaderFiles.Where(k => k.Key.EndsWith(".dll") && !Filled(k.Key))).FirstOrDefault(f => !Intact(f.Key, f.Value)).Key is string gone) throw new UserError("安装没有完成：" + gone + MissingFile("安装"));
         });
 
         bool PartnerBusy => Has(".alicegear-zhcn.pending") || Has(".alicegear-zhcn.done");
@@ -332,7 +351,7 @@ namespace AliceGearAssistant.Launcher
                     && Known(f, Bytes(f + Backup)) && In(before, f) && !created.Contains(f) && originals.Text(f).Length == 0))
                 { Delete(f + Backup); originals.Remove(f); }
             // 旧汉化已先卸掉时，不会再有它的记录。只收走本方已登记、逐字节相同的重复件，留在另存目录以备核对。
-            if (!theirs && !Has(ZhRecord) && In(before, Config) && originals.Text(Config).Length == 0
+            if (!theirs && !Has(ZhRecord) && In(before, Config) && !created.Contains(Config) && originals.Text(Config).Length == 0
                 && Has(Config + Backup) && Known(Config, Bytes(Config + Backup)) && Intact(Config, Bytes(Config + Backup)))
             {
                 Take(Config + Backup);
@@ -445,24 +464,37 @@ namespace AliceGearAssistant.Launcher
                 Tidy();
                 ProtectLegacyChinese();
                 Doubt();
-                var theirs = Theirs();
-                // 备份被换成了坏的，放回去游戏会打不开
-                if (Restorable(Proxy) && Machine(Proxy + Backup) == 0) Take(Proxy + Backup, Proxy);
-                WriteRecord(new Dictionary<string, byte[]>(), theirs);
-                if (other == ZhDll)
+                // 在改写清单之前读原归属。玩家后来换装的整套引导里有些文件与随包逐字节相同。
+                var covered = Filled(Core) && !Ours(Core) && (Claimed(Core) || Has(Core + Backup));
+                var theirs = covered || Theirs();
+                if (covered)
                 {
-                    if (IsLegacyChinese && Has(Mute) && IsMute(Mute)) Take(Mute);
-                    HandOver();
+                    notes.Add("游戏里的 BepInEx 已经换过，没有动它");
+                    var copies = LoaderFiles.Keys.Where(Restorable).Select(f => Full(f + Backup)).ToList();
+                    if (copies.Count > 0) notes.Add("旁边文件名带 .zhcn-backup 的是安装前的文件，也都留着：\n"
+                        + string.Join("\n", copies.Take(5)) + (copies.Count > 5 ? "\n等 " + copies.Count + " 个" : ""));
                 }
-                else if (other == null) RemoveLoader(theirs);
-                else if (LoaderFiles.Keys.Where(Restorable).ToList() is var mine && mine.Count > 0) notes.Add("安装时换掉过你的 " + Brief(mine, "、") + "，原件在旁边，名字多了 " + Backup + "。不用那个插件了，可以自己改回来");
+                else
+                {
+                    var sameConfig = InstalledConfig();
+                    // 备份被换成了坏的，放回去游戏会打不开
+                    if (Restorable(Proxy) && Machine(Proxy + Backup) == 0) Take(Proxy + Backup, Proxy);
+                    WriteRecord(new Dictionary<string, byte[]>(), theirs);
+                    if (other == ZhDll)
+                    {
+                        if (IsLegacyChinese && Has(Mute) && IsMute(Mute)) Take(Mute);
+                        HandOver(sameConfig);
+                    }
+                    else if (other == null) RemoveLoader(theirs, sameConfig);
+                    else foreach (var f in LoaderFiles.Keys.Where(Restorable)) KeepBoth(f);
+                }
                 // 运行记录可能有几百份，一份份看太慢，整个文件夹改名移走。移不了再一份份来
                 var history = Files(results);
                 if (history.Count > 0 && history.All(f => !f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))) Try(() =>
                 {
                     Directory.CreateDirectory(At(keep + "\\" + Runtime));
                     Directory.Move(At(results), At(keep + "\\" + results));
-                    saved.Add(keep + "\\" + results);
+                    saved.AddRange(history.Select(f => (f, keep + "\\" + f)));
                 });
                 // 记录最后删：中途断了还认得出装过，能再卸一次。放在这个文件夹里的别的插件不碰
                 foreach (var f in new[] { PluginDll, Record + Copy, Runtime + @"\session.json" }.Where(Has)) Take(f);
@@ -472,36 +504,44 @@ namespace AliceGearAssistant.Launcher
                 Delete(Record);
                 // 日志可能本来就是空的。设置、日志和缓存始终留在原处。
                 Sweep(other == null && !theirs);
-                var left = Files("BepInEx").Concat(LoaderFiles.Keys.Where(f => !f.Contains("\\")).SelectMany(f => new[] { f, f + Backup }).Where(Has)).ToList();
-                if (Has(Mute)) notes.Add("最小化静音设置留在 " + Mute);
-                said = "助手已卸载" + (other == ZhDll ? "。BepInEx 留给汉化用" : other != null ? "。还有别的插件在用 BepInEx，留着没动：" + other
-                    : theirs ? "。" + NotMine
-                    : "，它装的 BepInEx 也删掉了" + (left.Count == 0 ? "" : "。留下的是你的设置、运行日志和不是助手装的文件，不要的话可以手动删：\n" + Brief(left, "\n")));
+                var left = Files("BepInEx").Concat(LoaderFiles.Keys.Where(f => !f.Contains("\\")).SelectMany(f => new[] { f, f + Backup }).Where(Has))
+                    .Where(f => !Same(f, Mute) && !In(back, f) && !notes.Any(n => n.EndsWith(Full(f), StringComparison.OrdinalIgnoreCase)))
+                    .Select(Full).ToList();
+                if (Has(Mute)) notes.Add("最小化静音设置留在 " + Full(Mute));
+                said = "助手已卸载" + (other == ZhDll ? "。BepInEx 留给汉化用" : other != null ? "。还有别的插件在用 BepInEx，留着没动：" + Full(other)
+                    : covered ? "" : theirs ? "。" + NotMine
+                    : "，它装的 BepInEx 也删掉了" + (left.Count == 0 ? "" : "。以下文件保留在原位：\n" + string.Join("\n", left)));
             });
             return said + Notice;
         }
 
         /// <summary>放回玩家的原件，删掉工具放的引导。</summary>
-        void RemoveLoader(bool theirs)
+        void RemoveLoader(bool theirs, bool sameConfig)
         {
             var before = Names(Record, "loader");
             var originals = Originals();
             var lost = new List<string>();
-            // winhttp.dll 换成了别的工具的，它和配置都不碰
-            var taken = Machine(Proxy) != 0 && !Ours(Proxy) && !theirs && !IsBack(Proxy) || Blocked(false) != null;
+            // 整套安装卡在最后一步时，代理仍是原件。若改成了别的工具的代理，它和配置都不碰。
+            var pendingProxy = !theirs && ReplacedSet() && Restorable(Proxy) && Intact(Proxy, Bytes(Proxy + Backup));
+            var taken = !pendingProxy && Machine(Proxy) != 0 && !Ours(Proxy) && !theirs && !IsBack(Proxy) || Blocked(false) != null;
             // 先关开关；整套放回时 BepInEx.dll 最后放，断在前面还知道没做完
             foreach (var f in LoaderFiles.Keys.OrderBy(f => Same(f, Proxy) ? 0 : Same(f, Core) ? 2 : 1))
             {
                 var boot = Same(f, Proxy) || Same(f, Config);
-                if (boot && taken) { if (Has(f)) notes.Add(f + " 像是别的工具在用，留着没动"); }
-                else if (Restorable(f)) { if (!Ours(f)) Save(f); Move(f + Backup, f); back.Add(f); }
-                else if (Has(f + Backup)) notes.Add(f + Backup + " 是更早留下的备份，和现在的 " + f + " 对不上，两份都留着");
+                if (boot && taken) KeepBoth(f, Restorable(f));
+                else if (Restorable(f))
+                {
+                    if (Same(f, Config) ? sameConfig : Ours(f)) { Move(f + Backup, f); back.Add(f); }
+                    else KeepBoth(f);
+                }
+                else if (Has(f + Backup)) KeepBoth(f, false);
                 else if (!IsBack(f))
                 {
                     // beta.1～3 没记内容，卸到一半时原件可能已经放回来了：现在这份不是工具的，就是它
                     if (originals.ContainsKey(f) && (originals.Text(f).Length > 0 || Ours(f))) lost.Add(f);
-                    if (Ours(f)) { if (!theirs || In(before, f)) Delete(f); }
-                    else if (boot && !theirs && !originals.ContainsKey(f)) Take(f);      // 不认识的组件留在原处，没有 winhttp.dll 不会加载
+                    if (Same(f, Config) && !sameConfig) KeepBoth(f);
+                    else if (Ours(f)) { if (!theirs || In(before, f)) Delete(f); }
+                    else if (boot && !theirs && !originals.ContainsKey(f)) KeepBoth(f);
                 }
             }
             if (lost.Count > 0) notes.Add("你原来的 " + Brief(lost, "、") + " 没放回去，备份不见了。安装时另存过的话在 " + Kept);
@@ -522,13 +562,14 @@ namespace AliceGearAssistant.Launcher
         }
 
         /// <summary>汉化还在用 BepInEx：把清单并进汉化的安装记录，由它收尾。汉化 beta.1 卸载时把记录里的文件全删，所以只交内容认得的。</summary>
-        void HandOver()
+        void HandOver(bool sameConfig)
         {
             var o = Read(ZhRecord);
             if (o == null) { notes.Add("汉化的安装记录读不出来，以后卸汉化时 BepInEx 会留下，要手动删"); return; }
             var originals = Originals().Where(f => Has(f.Key + Backup)).ToList();
             void Merge(string key, IEnumerable<string> mine) => o[key] = o.Items(key).OfType<string>().Concat(mine).Distinct(StringComparer.OrdinalIgnoreCase).ToList<object>();
-            Merge("Loader", Names(Record, "loader").Where(f => LoaderFiles.ContainsKey(f) && Filled(f) && Known(f, Bytes(f))));
+            Merge("Loader", Names(Record, "loader").Where(f => LoaderFiles.ContainsKey(f) && Filled(f)
+                && (!Same(f, Config) || sameConfig) && Known(f, Bytes(f))));
             Merge("Backup", originals.Select(f => f.Key));
             // 汉化 beta.1、beta.2 不看内容，清单里的全删，自己装的 BepInEx 连设置和日志一起删。玩家的先另存一份
             bool Doomed(string f) => In(o.Items("Loader").OfType<string>(), f) || In(o.Items("Backup").OfType<string>(), f);
@@ -538,7 +579,7 @@ namespace AliceGearAssistant.Launcher
                 if (!Doomed(Core))
                 {
                     var pending = LoaderFiles.Keys.Where(f => Has(f + Backup)).Select(f => f + Backup).ToList();
-                    if (pending.Count > 0) notes.Add("旧汉化仍要用现在的引导。它卸载后不会自动放回这些备份：" + Brief(pending, "、") + "。请先核对备份。需要恢复时，留好当前文件，再把备份文件名末尾的 " + Backup + " 去掉");
+                    if (pending.Count > 0) notes.Add("旧汉化仍要用现在的引导。它卸载后不会自动放回这些备份：\n" + string.Join("\n", pending.Select(Full)));
                 }
                 foreach (var f in LoaderFiles.Keys.Where(f => Doomed(f) && !Ours(f)).Concat(loaderLeftovers.Where(f => Doomed(Core) && Has(f)))) Save(f);
             }
@@ -578,7 +619,7 @@ namespace AliceGearAssistant.Launcher
                         if ((busy || code == 5) && i < 10) { System.Threading.Thread.Sleep(200); continue; }
                         if (busy || new[] { touching, touching + Fresh }.Any(IsBusy)) throw new UserError(what + "没有完成：" + touching + " 正被别的程序占着。请关掉占用它的程序（或者重启电脑），再点一次" + what);
                         if (code == 5) throw new NeedAdmin();
-                        if (code == 2 || code == 225 || code == 226) throw new UserError(what + "没有完成：" + touching + AntiVirus);
+                        if (code == 2 || code == 225 || code == 226) throw new UserError(what + "没有完成：" + touching + MissingFile(what));
                         throw new UserError(what + "没有完成：" + (code == 112 || code == 39 ? "磁盘满了。请腾出 50 MB 以上的空间"
                             : touching + " 写不进去，" + e.Message.TrimEnd('。', '.') + "。请检查这个磁盘") + "，再点一次" + what);
                     }
@@ -597,7 +638,7 @@ namespace AliceGearAssistant.Launcher
         void Save(string path, string original = null)
         {
             var data = Bytes(path);
-            if (Place(original ?? path, data) is string name) { Put(name, data); saved.Add(name); }
+            if (Place(original ?? path, data) is string name) { Put(name, data); saved.Add((original ?? path, name)); }
         }
 
         /// <summary>另存到哪里。同样的内容存过就不用再存，返回 null。</summary>
@@ -605,7 +646,8 @@ namespace AliceGearAssistant.Launcher
         {
             if (Copies(original).Any(c => Intact(c, data))) return null;
             var dir = keep;
-            while (Has(dir + "\\" + original)) dir += "-2";
+            // 同轮可能刚保留了玩家的同名 .aga-new。写入旁边的临时文件也得避开它。
+            while (Has(dir + "\\" + original) || Has(dir + "\\" + original + Fresh)) dir += "-2";
             return dir + "\\" + original;
         }
 
@@ -639,15 +681,31 @@ namespace AliceGearAssistant.Launcher
             var staged = path.EndsWith(Fresh, StringComparison.OrdinalIgnoreCase) && !path.EndsWith(Backup + Fresh, StringComparison.OrdinalIgnoreCase);
             var scrap = staged && Known(path.Substring(0, path.Length - Fresh.Length), Bytes(path))
                 || Same(path, Record + Copy) && Decode(path) != null || Same(path, Runtime + @"\session.json") && IsSession(path);
-            if (!scrap && !Ours(path) && Place(original ?? path, Bytes(path)) is string name) { Move(path, name, path); saved.Add(name); return; }
+            if (!scrap && !Ours(path) && Place(original ?? path, Bytes(path)) is string name) { Move(path, name, path); saved.Add((original ?? path, name)); return; }
             Delete(path);
         }
 
-        /// <summary>要告诉玩家的话，接在结果后面。</summary>
-        public string Notice => (back.Count > 0 ? "\n放回了你原来的 " + Brief(back, "、") : "") + string.Concat(notes.Distinct().Select(n => "\n" + n)) + (saved.Count > 0 ? "\n这些已经另存，确认用不到再删：\n" + Brief(saved, "\n")
-            : Directory.Exists(At(Kept)) ? "\n以前另存过的文件在 " + Kept + "，确认用不到再删" : "");
+        string Full(string path) => Path.Combine(root, path);
 
-        /// <summary>一个文件夹里超过 5 个就只报文件夹。</summary>
+        void KeepBoth(string path, bool verified = true)
+        {
+            if (Has(path)) notes.Add("保留了现在的 " + Full(path));
+            if (Has(path + Backup)) notes.Add((verified ? "安装前的那份在 " : "未能核对的备份在 ") + Full(path + Backup));
+        }
+
+        IEnumerable<string> Details()
+        {
+            foreach (var path in back.Where(Has)) yield return "放回了安装前的 " + Full(path);
+            foreach (var note in notes) yield return note;
+            foreach (var (original, copy) in saved)
+                if (Has(copy)) yield return "原来的 " + original + " 另存到了 " + Full(copy);
+            // 上次可能刚建好目录就被打断了，里面真有文件才提示。
+            if (saved.Count == 0 && Entries(new[] { Kept }).Any(f => !f.Link))
+                yield return "以前另存过的文件在 " + Full(Kept) + "，确认用不到再删";
+        }
+
+        public string Notice => string.Concat(Details().Distinct().Select(s => "\n" + s));
+
         static string Brief(IEnumerable<string> files, string between) => string.Join(between, files.GroupBy(Path.GetDirectoryName).SelectMany(g => g.Count() > 5 ? new[] { g.Key + "（" + g.Count() + " 个文件）" } : g.ToArray()));
 
         /// <summary>先写在旁边再换上去，任何时候断电，看到的不是旧的就是新的。</summary>
