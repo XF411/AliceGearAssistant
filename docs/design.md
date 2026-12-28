@@ -128,9 +128,9 @@
 
 ## 每日任务
 
-登录奖励和ギアオク在日本时间 15:00 换日，每日任务在日本时间 0:00 到期（实测接口返回的 `endAt`）。定时时应考虑任务时长，避免跨过重置点。顺序：
+登录奖励和武装拍卖所在日本时间 15:00 换日，每日任务在日本时间 0:00 到期（实测接口返回的 `endAt`）。定时时应考虑任务时长，避免跨过重置点。顺序：
 
-`enter`（进主页并清弹窗）→ `inbox` → `free_gacha`（只点 `freePlayBtn_`）→ `gear_shop_free` → `analyze` → `auto_battle`（曜日活动）→ `private_multi` → `analyze` → `story` → `beginner_claim` → `mission_claim` → `inbox` → `verify`（读每日任务数据，逐条列出没完成的和原因）。
+`enter`（进主页并清弹窗）→ `inbox` → `free_gacha`（只点 `freePlayBtn_`）→ `gear_shop_free` → `analyze` → `auto_battle`（星期任务）→ `private_multi` → `analyze` → `story` → `beginner_claim` → `mission_claim` → `inbox` → `verify`（读每日任务数据，逐条列出没完成的和原因）。
 
 其中 `private_multi` 和 `story` 默认关闭。显式传入的任务序列保留调用方顺序。
 

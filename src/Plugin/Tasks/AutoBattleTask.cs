@@ -56,7 +56,7 @@ namespace AliceGearAssistant
         const int DailyTicket = 1;
 
         public override string Id => "auto_battle";
-        public override string Name => "曜日活动";
+        public override string Name => "星期任务";
         public override string Desc => "只用每日票，按关卡武器选队，不打主线";
         public override int Order => 80;
         /// <summary>包含每日票、可选普通补关、跨组切换和结算。</summary>
@@ -71,7 +71,7 @@ namespace AliceGearAssistant
 
         public override IEnumerator Run(TaskContext ctx)
         {
-            if (ctx.Option("stage", "") != "") throw TaskEnd.Blocked("旧版指定主线关卡选项已停用，请清空 stage 后再打曜日活动");
+            if (ctx.Option("stage", "") != "") throw TaskEnd.Blocked("旧版指定主线关卡选项已停用，请清空 stage 后再打星期任务");
             if (!GameState.IsOpen("Event")) throw TaskEnd.Maintenance("活动任务维护中");
             var window = new BattleWindow(ctx.Round);
             ctx.Step("核对每日武器任务");
@@ -101,7 +101,7 @@ namespace AliceGearAssistant
                 {
                     yield return Quest.Back();
                     if (!Weekday.OnChapters || !Weekday.Groups().Contains(group))
-                        throw TaskEnd.Blocked("曜日活动列表发生变化，停止出击");
+                        throw TaskEnd.Blocked("星期任务列表发生变化，停止出击");
                 }
                 yield return Weekday.Enter(group);
                 page = group;

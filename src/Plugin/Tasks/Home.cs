@@ -31,7 +31,7 @@ namespace AliceGearAssistant
         {
             new[] { "labo_top_unlock", "labo_top_welcome", "整备室" },
             new[] { "gacha_ssn_unlock", "gacha_ssn_welcome1", "选拔" },
-            new[] { "gear_tuning_shop_unlock", "gear_tuning_shop_guide", "ギアオク" },
+            new[] { "gear_tuning_shop_unlock", "gear_tuning_shop_guide", "武装拍卖所" },
             new[] { "tune_unlock", "tune_guide", "チューン" },
             new[] { "go_out_unlock", "go_out_guide", "おでかけ" },
             new[] { "analyze_unlock", "analyze_welcome", "解析" },

@@ -6,10 +6,10 @@ using UnityEngine;
 
 namespace AliceGearAssistant
 {
-    /// <summary>只接受三个常规曜日活动的消息键。译文、排列和星期都不用于猜关卡。</summary>
+    /// <summary>只接受三个常规星期任务的消息键。译文、排列和星期都不用于猜关卡。</summary>
     public sealed class Weekday
     {
-        public static readonly ApiGroup Api = new ApiGroup("曜日活动");
+        public static readonly ApiGroup Api = new ApiGroup("星期任务");
         static readonly GameMember open = Quest.PartPage.Member("toEventButton_");
         static readonly GameType Chapter = Api.Type("Pages.Frame.QuestTop.SubPages.EventChapList.Main");
         static readonly GameMember chapterList = Chapter.Member("holder_");

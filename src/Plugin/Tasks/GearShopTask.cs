@@ -6,10 +6,10 @@ using UnityEngine;
 
 namespace AliceGearAssistant
 {
-    /// <summary>ギアオク每日、每周货架上价格为 0 的商品。有价格的一律不碰。</summary>
+    /// <summary>武装拍卖所每日、每周货架上价格为 0 的商品。有价格的一律不碰。</summary>
     public sealed class GearShopTask : DailyTask
     {
-        static readonly ApiGroup api = new ApiGroup("ギアオク窗");
+        static readonly ApiGroup api = new ApiGroup("武装拍卖所窗");
         static readonly GameType Window = api.Type("Common.AnotherGearShop.Window.Body");
         static readonly GameMember tabs = Window.Member("tabFade_");
         static readonly GameMember tabBar = Window.Member("tabBtn_");
@@ -28,18 +28,18 @@ namespace AliceGearAssistant
         static readonly string[] tabNames = { "每日", "每周" };
 
         public override string Id => "gear_shop_free";
-        public override string Name => "ギアオク 免费品";
+        public override string Name => "武装拍卖所 免费品";
         public override string Desc => "价格为 0 的商品，有就领";
         public override int Order => 60;
         public override ApiGroup[] Needs => new[] { api, ScrollList.Api };
 
         public override IEnumerator Run(TaskContext ctx)
         {
-            if (!GameState.Flag("gear_tuning_shop_unlock")) throw TaskEnd.Locked("ギアオク还没解锁，要继续推主线");
-            if (!GameState.IsOpen("GearShop")) throw TaskEnd.Maintenance("ギアオク维护中");
+            if (!GameState.Flag("gear_tuning_shop_unlock")) throw TaskEnd.Locked("武装拍卖所还没解锁，要继续推主线");
+            if (!GameState.IsOpen("GearShop")) throw TaskEnd.Maintenance("武装拍卖所维护中");
 
-            ctx.Step("打开ギアオク");
-            yield return Ui.Click("打开ギアオク", () => Home.Header("anotherGearShopBtn_"), () => Windows.All().Any(w => Window.Is(w.Body)));
+            ctx.Step("打开武装拍卖所");
+            yield return Ui.Click("打开武装拍卖所", () => Home.Header("anotherGearShopBtn_"), () => Windows.All().Any(w => Window.Is(w.Body)));
             // 有新装备时会先弹介绍图
             yield return Windows.CloseUntil(Window);
 
@@ -60,7 +60,7 @@ namespace AliceGearAssistant
             else ctx.Finish(Outcome.Nothing, "今天没有免费品");
         }
 
-        static Component Body => Windows.Body(Window) ?? throw TaskEnd.Failed("ギアオク窗口不见了");
+        static Component Body => Windows.Body(Window) ?? throw TaskEnd.Failed("武装拍卖所窗口不见了");
         static Component Holder(int tab) => list.Get<Component>(tabs.Get<Array>(Body).GetValue(tab));
         static bool IsFree(object goods) => cost.Get<long>(goods) == 0 && remain.Get<long>(goods) > 0 && !unavailable.Get<bool>(goods);
         static int Free(int tab) => (int)ScrollList.Items(Holder(tab)).Where(IsFree).Sum(g => remain.Get<long>(g));

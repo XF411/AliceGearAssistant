@@ -24,7 +24,7 @@ namespace AliceGearAssistant.Launcher.Tests
                     try
                     {
                         var run = model.Start();
-                        while (!run.IsCompleted && !model.Steps.Any(s => s.Status == "running" && s.Name == "受取箱"))
+                        while (!run.IsCompleted && !model.Steps.Any(s => s.Status == "running" && s.Name == "收件箱"))
                             await Task.Delay(50);
                         Program.Check("在任务进行时改开关 " + start, !run.IsCompleted);
                         model.ExitGame = !start;

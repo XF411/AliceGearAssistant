@@ -243,7 +243,7 @@ namespace AliceGearAssistant.Launcher.Tests
             old.Save();
             var upgraded = Settings.Load();
             Check("beta.1 升级刷新旧列表，保留主线参数供插件拦截，不代开补关或联机",
-                upgraded.Known.Any(t => t.Id == "auto_battle" && t.Name == "曜日活动")
+                upgraded.Known.Any(t => t.Id == "auto_battle" && t.Name == "星期任务")
                 && (string)upgraded.Option("auto_battle", "stage") == "1-1" && upgraded.Option("auto_battle", "switchParty") is false
                 && upgraded.Option("auto_battle", "regularBattle") == null && !upgraded.IsOn(upgraded.Known.Single(t => t.Id == "private_multi")));
             foreach (var enabled in new[] { false, true })
@@ -262,7 +262,7 @@ namespace AliceGearAssistant.Launcher.Tests
             var beta4 = new Settings();
             Check("常驻开关和检查新版本的默认值", beta4.CheckUpdates && beta4.Resident["analyze"] is false && beta4.Resident["battle"] is false && beta4.Resident["mute"] is true);
             var file = Path.Combine(Settings.LocalDir, "settings.json");
-            File.WriteAllText(file, "{\"tasks\":{\"analyze_loop\":true,\"inbox\":false},\"options\":{\"enter\":{\"muteMinimized\":false,\"fullDownload\":true}},\"known\":[{\"id\":\"inbox\",\"name\":\"受取箱\"},{\"id\":\"analyze_loop\",\"name\":\"循环解析\"}]}");
+            File.WriteAllText(file, "{\"tasks\":{\"analyze_loop\":true,\"inbox\":false},\"options\":{\"enter\":{\"muteMinimized\":false,\"fullDownload\":true}},\"known\":[{\"id\":\"inbox\",\"name\":\"收件箱\"},{\"id\":\"analyze_loop\",\"name\":\"循环解析\"}]}");
             beta4 = Settings.Load();
             Check("旧设置里勾过的循环解析、关掉的静音，搬成常驻开关", beta4.Resident["analyze"] is true && beta4.Resident["mute"] is false && beta4.Resident["battle"] is false && beta4.CheckUpdates);
             Check("旧的勾选和选项清掉，别的不动", !beta4.Tasks.ContainsKey(Plan.Retired) && beta4.Tasks["inbox"] is false && beta4.Option("enter", "muteMinimized") == null && beta4.Option("enter", "fullDownload") is true && beta4.Known.Single().Id == "inbox");
@@ -429,7 +429,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Expect("核对每日任务还有未领，正常跑完仍退出", pending, RunReport.NeedsHuman, 1);
             Check("保留待办项和原因", pending.Results.Last().Status == "blocked" && pending.Results.Last().Detail.Contains("还差"));
             Fresh("wire-capacity");
-            Expect("受取箱达到上限仍退出", Play("inbox", setup:noWindow).report, RunReport.NeedsHuman, 1);
+            Expect("收件箱达到上限仍退出", Play("inbox", setup:noWindow).report, RunReport.NeedsHuman, 1);
             Fresh("wire-stars");
             Expect("已过关缺星仍退出", Play("auto_battle", setup:noWindow).report, RunReport.NeedsHuman, 1);
             Fresh("wire-maintenance");
@@ -478,11 +478,11 @@ namespace AliceGearAssistant.Launcher.Tests
             Check("默认不勾的没跑", !Show(r).Contains("story"));
             Check("窗口最小化过", minimized);
             Check("跑完关掉游戏", GameProcess.Find(root) == 0 && log.Any(l => l.Contains("游戏已关闭")));
-            Check("插件日志收到了", log.Any(l => l.Contains("[受取箱] 第 1 步")) && log.Count(l => l.Contains("已启动，版本")) == 1);
+            Check("插件日志收到了", log.Any(l => l.Contains("[收件箱] 第 1 步")) && log.Count(l => l.Contains("已启动，版本")) == 1);
             Check("带上余额和每日任务", r.Gem.Number("after") == 1500 && r.DailyMissions is List<object> m && m.Count == 1);
             r.Save();
             var saved = RunReport.Last();
-            Check("结果能存能读", saved != null && Show(saved) == Show(r) && saved.NameOf("inbox") == "受取箱" && saved.Summary == r.Summary);
+            Check("结果能存能读", saved != null && Show(saved) == Show(r) && saved.NameOf("inbox") == "收件箱" && saved.Summary == r.Summary);
 
             Fresh("normal");
             File.WriteAllText(Path.Combine(root, "BepInEx", "plugins", "AliceGearAssistant", "AliceGearAssistant.dll"), "旧的");
@@ -605,7 +605,7 @@ namespace AliceGearAssistant.Launcher.Tests
             var json = Json.Parse(o);
             Check("--run", code == 0 && json.Flag("ok") && json.Items("results").Count == 2 && json.Items("results")[0].Text("detail") == "领取 12 件，剩 0 件" && GameProcess.Find(root) == 0, code + o + e);
             Check("输出只有 ASCII，一行 JSON", o.All(c => c < 128) && o.Trim().Split('\n').Length == 1);
-            Check("过程写到标准错误", e.Contains("[受取箱]"), e);
+            Check("过程写到标准错误", e.Contains("[收件箱]"), e);
             Check("循环解析不再当任务跑，说明去哪开", e.Contains("“常驻”页"), e);
             Check("常驻开关告诉这次启动的游戏一次", File.ReadAllLines(Path.Combine(root, "resident.log")).Length == 1);
             Check("存下结果和日志", Directory.GetFiles(Path.Combine(app, "local", "runs")).Length == 1 && Directory.GetFiles(Path.Combine(app, "local", "logs"), "*-cli.log").Length == 1);

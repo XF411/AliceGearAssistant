@@ -25,7 +25,7 @@ namespace AliceGearAssistant.Launcher.Tests
                 Settings.LocalDir = configDir;
                 var report = RunReport.Last();
                 Program.Check("读回上次运行历史", report?.ExitCode == 2 && report.Restarts == 1 && report.Problem == "测试历史"
-                    && report.NameOf("auto_battle") == "曜日活动");
+                    && report.NameOf("auto_battle") == "星期任务");
                 var settings = Settings.Load();
                 var cached = settings.Known.Single(t => t.Id == "free_gacha");
                 Program.Check("历史名称、勾选值保留，新版显示选拔", report?.NameOf("free_gacha") == "免费招募"

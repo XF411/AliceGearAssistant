@@ -55,7 +55,7 @@ namespace AliceGearAssistant.Launcher.Tests
             new Settings { GameDir = root }.Save();
             Open();
             Click("开始");
-            Until("跑到第二项", () => model.Headline == "受取箱", 40);
+            Until("跑到第二项", () => model.Headline == "收件箱", 40);
             model.Close();
             Open();
             Until("重开后接得上", () => model.IsRunning && model.Steps.Any(s => s.Status == "done"), 10);
@@ -312,7 +312,7 @@ namespace AliceGearAssistant.Launcher.Tests
                 "## 更新内容\n\n- 单人联机改成选当天推荐等级最高的关，打完留在房间里接着打，够次数再回来核对。\n- “常驻”页可以随时开关**循环解析**、**战斗辅助**和**最小化静音**，和日常分开。\n- 修好了战斗辅助开着时画面变卡。\n\n### 升级说明\n\n1. 先关掉游戏和旧程序。\n2. 用新的 `AliceGearAssistant.exe` 换掉旧的，再点“开始”，插件会自动更新。\n   设置和运行记录会留下。\n\n## 校验值\n\n" + new string('a', 64),
                 "修正了一个小问题。",
                 "",
-                "## 更新内容\n\n- 启动时会检查新版本，见[说明](https://example.com)。\n  - 不想看到就勾“不再提示”，以后能在“选项”页找回来。\n- 曜日活动先满足关卡武器条件，再兼顾每日任务指定的武器，打完保留最后使用的队伍；队伍不齐、票不够、星没拿满都会写在这一轮的结果里，不会悄悄跳过。\n- 受取箱超过上限的留在箱子里。",
+                "## 更新内容\n\n- 启动时会检查新版本，见[说明](https://example.com)。\n  - 不想看到就勾“不再提示”，以后能在“选项”页找回来。\n- 星期任务先满足关卡武器条件，再兼顾每日任务指定的武器，打完保留最后使用的队伍；队伍不齐、票不够、星没拿满都会写在这一轮的结果里，不会悄悄跳过。\n- 收件箱超过上限的留在箱子里。",
             };
             return Enumerable.Range(4, versions).Reverse().Select(i => UpdateTests.Item("v0.1.0-beta." + i, bodies[(i - 4) % bodies.Length], true, at: new DateTime(2026, 11, 20, 4, 0, 0, DateTimeKind.Utc).AddDays(i).ToString("o")))
                 .Concat(new[] { UpdateTests.Item("v0.1.0-beta.3", "旧的") }).ToArray();
@@ -384,11 +384,11 @@ namespace AliceGearAssistant.Launcher.Tests
             // 跑起来
             Click("开始");
             Program.Check("开始后显示停止", model.IsRunning && !model.CanStart);
-            Until("第二项在跑", () => model.Headline == "受取箱" && model.Subline == "第 2 步", 30);
+            Until("第二项在跑", () => model.Headline == "收件箱" && model.Subline == "第 2 步", 30);
             Program.Check("任务列表换成插件给的", model.Tasks.Any(t => t.Name == "新加的任务"));
             Program.Check("本轮列表", model.Steps.Count == 10 && model.Steps[0].Status == "done" && model.Steps[1].Status == "running" && model.Steps[2].Status == "waiting", string.Join(",", model.Steps.Select(s => s.Status)));
             Program.Check("正在跑的卡片亮着", model.Mood == "run" && model.ShowGauge && model.Tasks.Single(t => t.Running).Info.Id == "inbox", model.Mood);
-            Program.Check("日志看得见字", Find<TextBlock>(window).Any(t => t.IsVisible && t.Text == "[受取箱] 第 2 步"));
+            Program.Check("日志看得见字", Find<TextBlock>(window).Any(t => t.IsVisible && t.Text == "[收件箱] 第 2 步"));
             Shot("3-运行中");
             Shot("3-运行中-200%", 192);
             Tab("logTab");

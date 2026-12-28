@@ -491,8 +491,8 @@ namespace AliceGearAssistant.Launcher
 
         OptionItem[] AllOptions() => new[]
         {
-            new OptionItem(settings, Save, "auto_battle", "switchParty", true, "曜日活动需要时换编队", "先满足关卡武器条件，再兼顾每日任务。打完保留该队"),
-            new OptionItem(settings, Save, "auto_battle", "evenIfFull", true, "曜日活动达到持有上限也出击", "超出的金币、贝壳会丢掉；关掉就停下来告诉你"),
+            new OptionItem(settings, Save, "auto_battle", "switchParty", true, "星期任务需要时换编队", "先满足关卡武器条件，再兼顾每日任务。打完保留该队"),
+            new OptionItem(settings, Save, "auto_battle", "evenIfFull", true, "星期任务达到持有上限也出击", "超出的金币、贝壳会丢掉；关掉就停下来告诉你"),
             new OptionItem(settings, Save, "auto_battle", "regularBattle", false, "每日票用完后普通出击补关", "使用单人支援。战败放弃本场掉落，不续关"),
             new OptionItem(settings, Save, "private_multi", "evenIfFull", true, "单人联机达到持有上限也出击", "超出的金币、能量等会丢失。关闭后在容量提示处停止"),
             new OptionItem(settings, Save, "story", "skipStory", true, "推主线：跳过剧情", "用游戏自带的跳过；关掉就一句一句点过去"),

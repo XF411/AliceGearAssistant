@@ -34,7 +34,7 @@ namespace AliceGearAssistant.FakeGame
         public static List<DailyTask> All() => new List<DailyTask>
         {
             new FakeTask(10, "enter", "进主页", "从标题进到主页，关掉登录奖励和公告。遇到条款、维护、强制更新会停下等你处理。", Outcome.Done, "已进入主页"),
-            new FakeTask(20, "inbox", "受取箱", "领取受取箱里的全部物品。超过持有上限的会留在箱子里。", Outcome.Done, "领取 12 件，剩 0 件"),
+            new FakeTask(20, "inbox", "收件箱", "领取收件箱里的全部物品。超过持有上限的会留在箱子里。", Outcome.Done, "领取 12 件，剩 0 件"),
             new FakeTask(30, "mission_claim", "领任务奖励", "领取每日、通常、社交任务里已达成的奖励。会超过持有上限的不领。", Outcome.Done, "每日 2 项，通常 1 项"),
             new FakeTask(40, "free_gacha", "免费选拔", "只点免费的那一次。", Outcome.Nothing, "今天的免费选拔已经用过"),
             new FakeTask(50, "analyze", "解析", "收取完成的解析，再放上新的。", Outcome.Done, "收取 3 个，新放 3 个"),

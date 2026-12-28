@@ -412,7 +412,7 @@ class Matrix:
         put(self.local / "settings.json", json.dumps(settings, ensure_ascii=False))
         put(self.local / "runs/20261225-010203.json", json.dumps(dict(
             startedAt="2026-12-25T01:02:03+09:00", finishedAt="2026-12-25T01:03:51+09:00",
-            exitCode=2, problem="测试历史", restarts=1, names={"auto_battle": "曜日活动", "free_gacha": "免费招募"}, results=[]), ensure_ascii=False))
+            exitCode=2, problem="测试历史", restarts=1, names={"auto_battle": "星期任务", "free_gacha": "免费招募"}, results=[]), ensure_ascii=False))
         put(self.local / "logs/2026-12-25.log", "01:03:51  旧日志")
         self.original = tree(self.g)
         self.created_log = None
