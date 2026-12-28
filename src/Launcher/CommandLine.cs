@@ -93,7 +93,11 @@ namespace AliceGearAssistant.Launcher
 
             // 显式指定目录的安装、检查、卸载不依赖任务设置。运行日常则始终要能读取原设置。
             Settings settings;
-            try { settings = command == "run" || game == null && command != "help" ? Settings.Load() : new Settings(); }
+            try
+            {
+                if (command == "help" || game != null && command != "run") settings = new Settings();
+                else settings = command == "check" ? Settings.Inspect() : Settings.Load();
+            }
             catch (UserError e) { return Refuse(e.Message); }
             if (settings.RecoveryNotice != null) Report(settings.RecoveryNotice);
             if (game != null) settings.GameDir = game;
@@ -139,7 +143,7 @@ namespace AliceGearAssistant.Launcher
             };
             var done = false;
             var watching = link.Watch(() => done);
-            var report = await new DailyRun(link, settings, log).Go(known => ids ?? Plan.Daily(known, settings.IsOn), exit);
+            var report = await new DailyRun(link, settings, log).Go(known => ids ?? Plan.Daily(known, settings.IsOn), () => exit);
             done = true;
             await watching;
             try { report.Save(); }

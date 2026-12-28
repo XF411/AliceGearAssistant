@@ -54,6 +54,9 @@ namespace AliceGearAssistant
             }
         }
 
+        /// <summary>只能回标题的报错框。还能重试、继续战斗的网络弹窗不算。</summary>
+        public static bool Dead => errorShown.Get<bool>() && restarter.Get() is Component r && r && errorHappened.Get<bool>(r);
+
         public static bool DownloadVisible => Windows.Has(Install);
 
         double since;

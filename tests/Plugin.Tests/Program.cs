@@ -271,6 +271,7 @@ namespace AliceGearAssistant.Tests
             TaskEnd trouble = null;
             r.Trouble = () => trouble;
             Check("弹了报错框马上停，后面的不跑", Play(r, new[] { "good", "endless", "good" }, i => trouble = i < 20 ? null : TaskEnd.NeedsRestart("断线")) == "good:Done,endless:Blocked,good:Skipped");
+            Check("全局错误带整轮中断标志", r.Round.Interrupted && (bool)r.Round.ToJson()["interrupted"]);
             Check("报错框的结果带上重启标记", r.Round.Results.Select(x => x.Restart).SequenceEqual(new[] { false, true, false }) && r.Round.Results[1].Detail == "断线" && Json.Write(r.Round.ToJson()).Contains("\"restart\":true"));
             r = Make(new Fake("offline", c => throw TaskEnd.NeedsRestart("卡住了")));
             Check("要重启的任务后面也不跑", Play(r, new[] { "offline", "good" }) == "offline:Blocked,good:Skipped" && r.Round.Results[0].Restart);
@@ -278,17 +279,19 @@ namespace AliceGearAssistant.Tests
             r = Make();
             r.Unavailable = t => t.Id == "good" ? "缺东西" : null;
             Check("自检没过的停用", Play(r, new[] { "good", "locked" }) == "good:Blocked,locked:Locked");
+            Check("单项停用不算中断", !r.Round.Interrupted && !(bool)r.Round.ToJson()["interrupted"]);
 
             r = Make();
             long? gem = null;
             r.ReadGem = () => gem;
             Check("付费货币减少就停", Play(r, new[] { "endless", "good" }, i => gem = i < 3 ? (long?)null : i < 10 ? 50 : 45) == "endless:Failed,good:Skipped");
+            Check("余额异常中断整轮", r.Round.Interrupted);
             Check("记下余额", r.Round.GemBefore == 50 && r.Round.GemAfter == 45);
             r.ReadGem = () => throw new InvalidOperationException("读不到");
             Check("读不到余额就停", Play(r, new[] { "endless", "good" }) == "endless:Skipped,good:Skipped" && r.Round.Results[0].Detail.Contains("余额"));
             r.ReadGem = () => gem;
             gem = 10;
-            Check("两轮之间玩家自己花的不算", Play(r, new[] { "good" }) == "good:Done");
+            Check("两轮之间玩家自己花的不算，上一轮中断不影响新一轮", Play(r, new[] { "good" }) == "good:Done" && !r.Round.Interrupted);
 
             r = Make();
             var options = (Dictionary<string, object>)Json.Parse("{\"opt\":{\"n\":5,\"flag\":true,\"bad\":\"abc\"}}");
@@ -356,6 +359,7 @@ namespace AliceGearAssistant.Tests
             Check("条件变了、没读到、状态和次数矛盾都不打", !Readable(3, 2, 0) && !Readable(5, 0, 0) && !Readable(5, 2, 1) && !Readable(5, 6, 0) && !PrivateMultiTask.Readable(null));
             MultiPlanTests.Run(Check);
             GestureTests.Run(Check);
+            RoomStopTests.Run(Check);
             ResidentTests.Run(Check);
             Check("确认仅 ID 单人房主", PrivateMultiTask.Safe(2, false, false, true, 1));
             Check("公开和好友房间都不打", !PrivateMultiTask.Safe(0, false, false, true, 1)
@@ -492,7 +496,7 @@ namespace AliceGearAssistant.Tests
             var flags = new HashSet<string>();
             var gate = new QuitGate(() => flags.Contains("busy"), () => !flags.Contains("unknown"),
                 () => flags.Contains("error") ? throw new InvalidOperationException("读不到战斗") : flags.Contains("battle"),
-                () => flags.Contains("room") ? "Pages.BattleRoom.Wait" : "Home");
+                () => flags.Contains("room") ? "Pages.BattleRoom.Wait" : "Home", () => flags.Contains("terminal"));
             api.Quit = () => gate.Request(1);
             foreach (var reason in new[] { "battle", "room", "busy", "unknown", "error" })
             {
@@ -507,6 +511,18 @@ namespace AliceGearAssistant.Tests
                 Check("后来恢复安全不补退 " + reason, !gate.Tick(2));
             }
             Check("安全退出一次", Http("POST", "/quit").status == 200 && !gate.Tick(1.49) && gate.Tick(1.5) && !gate.Tick(2));
+
+            flags.Add("terminal");
+            flags.Add("battle");
+            Check("只能回标题时收到重启请求", Http("POST", "/quit").status == 200);
+            flags.Remove("terminal");
+            Check("退出前报错已消失，重新保护战斗", !gate.Tick(1.5) && !gate.Tick(2));
+            flags.Add("terminal");
+            flags.Add("busy");
+            Check("正在跑任务时不可绕过保护", Http("POST", "/quit").status == 409);
+            flags.Remove("busy");
+            Check("只能回标题时允许重启", Http("POST", "/quit").status == 200 && gate.Tick(1.5));
+            flags.Clear();
 
             var log = (Dictionary<string, object>)Json.Parse(Http("GET", "/log?after=0").body);
             var next = (double)log["next"];

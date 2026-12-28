@@ -15,7 +15,7 @@ namespace AliceGearAssistant.Launcher
         readonly Settings settings;
         readonly Journal log;
         readonly DailyRunLimits limits;
-        bool stop, stopSent;
+        bool stop, stopSent, completed;
 
         public DailyRun(GameLink link, Settings settings, Journal log, DailyRunLimits limits = null)
         {
@@ -41,7 +41,8 @@ namespace AliceGearAssistant.Launcher
             todo.Any(id => id == "auto_battle" || id == "private_multi") && !DailyWindow.Same(started, now);
 
         /// <param name="choose">根据插件给的任务列表决定跑哪些、什么顺序。</param>
-        public async Task<RunReport> Go(Func<List<TaskInfo>, List<string>> choose, bool exitGame)
+        /// <param name="exitGame">收尾时再读，允许中途改变决定。</param>
+        public async Task<RunReport> Go(Func<List<TaskInfo>, List<string>> choose, Func<bool> exitGame)
         {
             var report = new RunReport();
             var plan = choose(settings.Known);
@@ -66,6 +67,7 @@ namespace AliceGearAssistant.Launcher
                     if (StaleBattlePlan(todo, report.StartedAt, DateTimeOffset.Now))
                         throw new GiveUp(RunReport.NeedsHuman, "等待游戏或重启时已跨过日服刷新点，未沿用旧出击计划，请重新开始日常");
                     if (stop) throw new StopRun();
+                    completed = false;
                     await Send(game, todo);
                     accepted = game.Client;
                     var why = await WatchRound(game, todo);
@@ -84,6 +86,11 @@ namespace AliceGearAssistant.Launcher
             catch (UserError e) { report.Problem = e.Message; report.ExitCode = RunReport.NotStarted; }
             catch (PluginError e) { report.Problem = e.Message; report.ExitCode = e.Status == 409 ? RunReport.Busy : e.Status == 400 ? RunReport.BadArguments : RunReport.NotStarted; }
             catch (Exception e) when (PluginClient.IsSilent(e)) { report.Problem = "和游戏里的插件断了联系：" + e.Message; report.ExitCode = RunReport.NotStarted; }
+            catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException)
+            {
+                report.Problem = "读不了游戏目录里的文件，请关掉占用它的程序再试：" + e.Message;
+                report.ExitCode = RunReport.NotStarted;
+            }
             finally { Native.KeepAwake(false); }
 
             // 没有结果的任务也逐条写明，不留空白
@@ -96,15 +103,12 @@ namespace AliceGearAssistant.Launcher
             if (link.Folder() is GameFolder folder) report.ReadPluginFile(folder.RuntimeDir);
 
             report.Judge();
-            if (exitGame && !report.Stopped && link.Now.Client != null)
+            if (exitGame() && !report.Stopped && link.Now.Client != null)
             {
-                // 看到了任务列表并不等于开跑。拒绝、中断、错轮及需要玩家处理的场景都保留现场。
-                var entered = accepted != null && !report.Results.Any(t => t.Task == "enter" && t.Status != "done");
-                if (!entered)
+                if (accepted == null)
                     log.Warn("没有实际开跑，游戏保持打开");
-                else if (report.Problem.Length != 0 || !plan.SequenceEqual(report.Results.Select(t => t.Task))
-                    || report.Count("done", "nothing", "locked", "failed") != plan.Count)
-                    log.Warn("日常未跑完或需要你处理，游戏保持打开");
+                else if (!completed || report.Problem.Length != 0)
+                    log.Warn("日常未跑完，游戏保持打开");
                 else
                     try { await Close(accepted); }
                     catch (StopRun) { report.Stopped = true; }
@@ -261,9 +265,17 @@ namespace AliceGearAssistant.Launcher
                     step = s.Status.Step;
                     if (s.Status.Idle)
                     {
+                        // 不把别轮的结果当成刚下发的任务。重启前也要核对，避免按错误的位置接着跑。
+                        if (!todo.SequenceEqual(results.Select(t => t.Task)))
+                            throw new GiveUp(RunReport.NeedsHuman, "游戏返回的任务与本轮不一致，请核对运行记录");
                         var at = stop ? -1 : results.FindIndex(r => r.Restart);
                         Kept.AddRange(at < 0 ? results : results.Take(at));
-                        if (at < 0) return null;
+                        if (at < 0)
+                        {
+                            // 是否中断由插件判断，不按奖励或单项成败推测。
+                            completed = !s.Status.Interrupted;
+                            return null;
+                        }
                         broken.AddRange(results.Skip(at));
                         return results[at].Detail;
                     }

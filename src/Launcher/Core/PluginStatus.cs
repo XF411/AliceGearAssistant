@@ -21,6 +21,7 @@ namespace AliceGearAssistant.Launcher
         /// <summary>常驻功能，旧插件没有就是 null。</summary>
         public Dictionary<string, ResidentState> Resident;
 
+        public bool Interrupted;
         public bool Idle => State == "idle";
 
         public static PluginStatus From(object o)
@@ -31,6 +32,8 @@ namespace AliceGearAssistant.Launcher
                 State = o.Text("state"), Page = o.Text("page"), Task = current.Text("task"), Step = current.Text("step"),
                 StartedAt = DateTimeOffset.TryParse(current.Text("startedAt"), out var t) ? t : (DateTimeOffset?)null,
                 Queue = o.Items("queue").OfType<string>().ToList(),
+                // 旧插件没有整轮标志，不能据单项结果推断可以退出。
+                Interrupted = o.Flag("interrupted", true),
                 Results = o.Items("results").ConvertAll(TaskResult.From),
                 Broken = o.Items("selfCheck").Where(c => !c.Flag("ok")).Select(c => c.Text("name") + "：" + c.Text("detail")).ToList(),
                 Resident = ResidentState.From(o.Get("resident")),

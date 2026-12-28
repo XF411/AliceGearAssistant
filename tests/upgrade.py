@@ -209,7 +209,25 @@ def coverage(evidence, results, total, commands, joint):
             required.append("和汉化 Zn 干净")
         if joint and key == "edited":
             required.extend(("两新版轮换重装 已修改词库和其他插件", "两新版正常交接 不重复另存设置和运行日志"))
+        if key == "preinstalled":
+            overlays = [n for n in samples if n.startswith("安装后玩家改装完整旧引导 ")]
+            require(len(overlays) == (6 if joint else 1), "没有覆盖后装完整旧引导的所有装卸顺序")
+            required.extend(["第三方组件可用或损坏", *overlays])
+            if joint:
+                handover = "两新版完整或残缺旧引导交接"
+                required.append(handover)
+                require(handover in samples and samples[handover]["installers"] == {"N":40, "Zn":40}
+                        and not samples[handover]["refusals"], "旧引导五种现场未跑完两种安装和两种卸载顺序")
+        if key == "incomplete":
+            required.append("核实临时件来源再清理")
+        if key == "conflict":
+            required.extend(("其他插件的联接不进入", "按提示移开错放的程序集再补装"))
         if joint and key == "recover":
+            retry = "汉化拒绝损坏配置或代理后按提示重试"
+            required.append(retry)
+            require(retry in samples and samples[retry]["refusals"] == {r"doorstop_config\.ini":1, r"winhttp\.dll":1}
+                    and samples[retry]["installers"] == {"N":3, "A3":1, "Zn":5}
+                    and samples[retry]["observations"] == 6, "汉化冲突未逐项拒绝、重试和核对原件")
             require(sum(n.startswith("双新包中断 ") and row["stopped"] > 0 for n,row in samples.items()) == 4, "双包中断重试覆盖不全")
         if key == "recover":
             required.extend(n for n in samples if n.startswith(("随机中断 ", "双新包中断 ")))

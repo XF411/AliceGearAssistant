@@ -44,6 +44,7 @@ namespace AliceGearAssistant
                 "state", runner.State, "page", page, "scene", scene, "loggedIn", loggedIn,
                 "current", c == null ? null : Map("task", c.Task.Id, "step", c.CurrentStep, "startedAt", Clock.Iso(c.StartedAt)),
                 "queue", runner.Queue.ToList(),
+                "interrupted", runner.Round?.Interrupted ?? false,
                 "results", runner.Round == null ? new List<object>() : runner.Round.Results.ConvertAll(x => (object)x.ToJson()),
                 "selfCheck", SelfCheck(), "resident", Resident.ToJson());
         }

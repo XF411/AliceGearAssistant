@@ -9,6 +9,8 @@ namespace AliceGearAssistant
     {
         public readonly DateTimeOffset StartedAt = DateTimeOffset.Now;
         public DateTimeOffset? FinishedAt;
+        /// <summary>整轮被迫中断，包括在最后一项遇到全局报错。普通任务有未领的奖励不算中断。</summary>
+        public bool Interrupted { get; internal set; }
         public readonly List<TaskResult> Results = new List<TaskResult>();
 
         /// <summary>付费货币余额。开始时还没登录，就取登录后第一次读到的值。</summary>
@@ -22,6 +24,7 @@ namespace AliceGearAssistant
         {
             ["startedAt"] = Clock.Iso(StartedAt),
             ["finishedAt"] = FinishedAt.HasValue ? Clock.Iso(FinishedAt.Value) : null,
+            ["interrupted"] = Interrupted,
             ["results"] = Results.ConvertAll(r => (object)r.ToJson()),
             ["gem"] = new Dictionary<string, object> { ["before"] = GemBefore, ["after"] = GemAfter },
             ["dailyMissions"] = DailyMissions,

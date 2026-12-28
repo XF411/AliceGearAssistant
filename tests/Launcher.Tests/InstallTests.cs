@@ -28,6 +28,17 @@ namespace AliceGearAssistant.Launcher.Tests
             f.Install();
             Check("全新安装", f.Ready && f.Loader() == LoaderState.Good && File.Exists(At("winhttp.dll")) && File.Exists(At(@"BepInEx\core\0Harmony.dll")));
             var installed = Tree();
+            var plugin = At(@"BepInEx\plugins\AliceGearAssistant\AliceGearAssistant.dll");
+            File.Delete(plugin);
+            var model = new MainModel(Program.Quick, new Settings { GameDir = root, CheckUpdates = false });
+            Check("安装记录还在但 DLL 缺失时，选项页和提示都要求修复", model.PluginText.Contains("缺了文件")
+                && model.InstallButton == "修复" && model.CanInstall && model.SayTitle == "插件缺了文件"
+                && model.NoticeButton == "修复" && model.Notice.Contains("隔离区") && !model.Notice.Contains("信任"));
+            f.Install();
+            model.CheckFolder();
+            Check("修复后显示版本，不再说缺件", model.PluginText.Contains(GameFolder.BundledVersion)
+                && model.InstallButton == "重新安装" && Same(installed, Tree()));
+            model.Close();
             Directory.CreateDirectory(At(@"BepInEx\plugins\AliceGearAssistant\runtime\results"));
             var runtime = new[] { @"BepInEx\plugins\AliceGearAssistant\runtime\session.json", @"BepInEx\plugins\AliceGearAssistant\runtime\results\1.json", @"BepInEx\config\BepInEx.cfg", @"BepInEx\cache\chainloader_typeloader.dat", @"BepInEx\LogOutput.log" };
             foreach (var made in runtime)

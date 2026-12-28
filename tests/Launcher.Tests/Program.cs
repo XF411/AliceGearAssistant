@@ -147,7 +147,7 @@ namespace AliceGearAssistant.Launcher.Tests
                 if (each != null) link.Updated += () => each(link, run);
                 var done = false;
                 var watching = link.Watch(() => done);
-                var r = await run.Go(known => daily ? Plan.Daily(known, settings.IsOn) : ids.Split(',').ToList(), exit);
+                var r = await run.Go(known => daily ? Plan.Daily(known, settings.IsOn) : ids.Split(',').ToList(), () => exit);
                 done = true;
                 await watching;
                 return r;
@@ -302,7 +302,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Check("解除独占后开关和文件都没被改过", File.ReadAllBytes(file).SequenceEqual(original) && !reopened.CheckUpdates
                 && !reopened.Restart && !reopened.Minimize && reopened.Resident["battle"] is true && reopened.Resident["mute"] is false);
             var backups = new HashSet<string> { file + ".bad" };
-            foreach (var damaged in new[] { "", "{", "[]", "null", "{\"checkUpdates\":\"false\"}", "{" })
+            foreach (var damaged in new[] { "", "{", "[]", "null", "{\"checkUpdates\":\"false\"}" })
             {
                 File.WriteAllText(file, damaged);
                 var bytes = File.ReadAllBytes(file);
@@ -313,11 +313,18 @@ namespace AliceGearAssistant.Launcher.Tests
                 Check("自动恢复默认值，提示实际文件名且不检查更新 " + damaged, !recovered.CheckUpdates
                     && recovered.ScheduleTime == "07:00" && !recovered.ScheduleOn && recovered.Resident["battle"] is false
                     && path != null && recovered.RecoveryNotice?.Contains(Path.GetFileName(path)) == true);
+                Check("相同内容反复读取只用一份原件 " + damaged, Settings.Load().RecoveryNotice == recovered.RecoveryNotice
+                    && Directory.GetFiles(Settings.LocalDir, "settings.json*.bad").Length == backups.Count);
                 recovered.Save();
             }
+            File.WriteAllText(file, "{");
+            var repeat = Settings.Load();
+            Check("更早的同内容副本仍可复用", backups.Any(f => File.ReadAllText(f) == "{" && repeat.RecoveryNotice.Contains(Path.GetFileName(f)))
+                && Directory.GetFiles(Settings.LocalDir, "settings.json*.bad").Length == backups.Count);
+            repeat.Save();
             var fixedSettings = Settings.Load();
             Check("修复后重开不会重复提示或擅自启用查询", fixedSettings.RecoveryNotice == null && !fixedSettings.CheckUpdates
-                && backups.Count == 7 && backups.All(File.Exists));
+                && backups.Count == 6 && backups.All(File.Exists));
             File.WriteAllBytes(file, original);
             Check("放回可用原件仍能沿用原设置", !Settings.Load().CheckUpdates);
         }
@@ -386,7 +393,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Fresh("wire-battle");
             var denied = Play("enter,inbox", setup:noWindow);
             Expect("战斗中进主页被阻不退出", denied.report, RunReport.NeedsHuman, 0);
-            Check("进入失败的原因和保持打开可见", denied.log.Any(l => l.Contains("没有实际开跑，游戏保持打开")) && denied.report.Results[0].Detail.Contains("正在战斗"));
+            Check("进入失败的原因和保持打开可见", denied.log.Any(l => l.Contains("日常未跑完，游戏保持打开")) && denied.report.Results[0].Detail.Contains("正在战斗"));
             Fresh("wire-room");
             Expect("房间里进主页被阻不退出", Play("enter,inbox", setup:noWindow).report, RunReport.NeedsHuman, 0);
             Fresh("wire-notentered");
@@ -407,7 +414,38 @@ namespace AliceGearAssistant.Launcher.Tests
             Expect("未在战斗中正常重启并跑完退出", restarted, RunReport.Ok, 2);
             Check("只重启一次", restarted.Restarts == 1);
             Fresh("wire-blocked");
-            Expect("日常中途遇到条款不退出", Play("inbox,analyze", setup:noWindow).report, RunReport.NeedsHuman, 0);
+            Expect("进主页遇到条款不退出", Play("enter,inbox", setup:noWindow).report, RunReport.NeedsHuman, 0);
+            foreach (var cause in new[] { "account", "clock", "disk" })
+            {
+                Fresh("wire-" + cause);
+                var failure = Play("inbox,analyze", setup:noWindow).report;
+                Expect("最后一项全局报错也不退出 " + cause, failure, RunReport.NeedsHuman, 0);
+                Check("没有跳过项也认得中断 " + cause, Show(failure) == "inbox:done,analyze:blocked");
+            }
+            Fresh("wire-normal");
+            var pending = Play("", setup:noWindow, daily:true).report;
+            Expect("核对每日任务还有未领，正常跑完仍退出", pending, RunReport.NeedsHuman, 1);
+            Check("保留待办项和原因", pending.Results.Last().Status == "blocked" && pending.Results.Last().Detail.Contains("还差"));
+            Fresh("wire-capacity");
+            Expect("受取箱达到上限仍退出", Play("inbox", setup:noWindow).report, RunReport.NeedsHuman, 1);
+            Fresh("wire-stars");
+            Expect("已过关缺星仍退出", Play("auto_battle", setup:noWindow).report, RunReport.NeedsHuman, 1);
+            Fresh("wire-maintenance");
+            Expect("活动维护不影响正常结束", Play("auto_battle", setup:noWindow).report, RunReport.Maintenance, 1);
+            Fresh("wire-terminal");
+            var terminal = Play("enter,analyze", setup:noWindow).report;
+            Expect("战斗中只能回标题时重启一次并跑完退出", terminal, RunReport.Ok, 2);
+            Check("终局错误重启后只跑剩余任务", terminal.Restarts == 1 && Show(terminal) == "enter:done,analyze:done");
+            Fresh("wire-retryable");
+            var recoverable = Play("enter,analyze", setup:noWindow).report;
+            Check("还可以重试的战斗不得退出", recoverable.Restarts == 0 && Calls() == 1 && GameProcess.Find(root) != 0
+                && recoverable.ExitCode == RunReport.NeedsHuman && recoverable.Problem.Contains("正在战斗中"));
+            Fresh("wire-otherround");
+            var mismatch = Play("inbox", setup:noWindow).report;
+            Expect("收到别轮的结果不退出", mismatch, RunReport.NeedsHuman, 0);
+            Check("错轮不计为成功，也不按错误进度重启", mismatch.Count("skipped") == 1 && mismatch.Restarts == 0 && mismatch.Problem.Contains("不一致"));
+            Fresh("wire-oldstatus");
+            Expect("旧状态缺少整轮标志不推断已跑完", Play("inbox", setup:noWindow).report, RunReport.Ok, 0);
             Fresh("wire-normal");
             Expect("任务没有获准启动不退出", Play("no_such_task", setup:noWindow).report, RunReport.BadArguments, 0);
             Fresh("wire-slow");
@@ -425,6 +463,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Expect("关掉跑完关闭游戏后不退出", Play("enter,inbox", false, noWindow).report, RunReport.Ok, 0);
             Fresh("wire-normal");
             Expect("正常结束按开关退出", Play("enter,inbox,free_gacha,auto_battle", setup:noWindow).report, RunReport.Ok, 1);
+            CompletionTests.Run(root, Fresh);
         }
 
         static void RunTests()
@@ -432,8 +471,8 @@ namespace AliceGearAssistant.Launcher.Tests
             Fresh("normal");
             var minimized = false;
             var (r, log) = Play("", daily: true, each: (l, _) => minimized |= l.Now.Minimized);
-            Check("完整一轮", r.ExitCode == 0 && r.Results.Count == 10 && r.Problem == "" && r.Restarts == 0, r.ExitCode + " " + Show(r) + r.Problem);
-            Check("新任务排在收尾之前", Show(r).Contains("analyze:done,extra:done,mission_claim:done,inbox:done,verify:done"), Show(r));
+            Check("完整一轮仍有未领", r.ExitCode == RunReport.NeedsHuman && r.Results.Count == 10 && r.Problem == "" && r.Restarts == 0, r.ExitCode + " " + Show(r) + r.Problem);
+            Check("新任务排在收尾之前", Show(r).Contains("analyze:done,extra:done,mission_claim:done,inbox:done,verify:blocked"), Show(r));
             Check("默认不勾的没跑", !Show(r).Contains("story"));
             Check("窗口最小化过", minimized);
             Check("跑完关掉游戏", GameProcess.Find(root) == 0 && log.Any(l => l.Contains("游戏已关闭")));
@@ -454,13 +493,13 @@ namespace AliceGearAssistant.Launcher.Tests
             catch (UserError e) { refused = e.Message; }
             Check("游戏开着时不动插件文件", refused?.Contains("游戏还开着") == true, refused);
             (r, log) = Play("inbox,verify", exit: false);
-            Check("游戏已经开着就直接用", r.ExitCode == 0 && GameProcess.Find(root) == pid && Show(r) == "inbox:done,verify:done", Show(r) + r.Problem);
+            Check("游戏已经开着就直接用", r.ExitCode == RunReport.NeedsHuman && GameProcess.Find(root) == pid && Show(r) == "inbox:done,verify:blocked", Show(r) + r.Problem);
             (r, _) = Play("nope", exit: false);
             Check("任务名不对", r.ExitCode == RunReport.BadArguments && r.Problem.Contains("nope"), r.ExitCode + r.Problem);
 
             Fresh("blocked");
-            (r, _) = Play("inbox,analyze,verify");
-            Check("要人处理的原因写清楚", r.ExitCode == 2 && Show(r) == "inbox:done,analyze:blocked,verify:done" && r.Results[1].Detail.Contains("条款") && r.Restarts == 0, Show(r));
+            (r, _) = Play("enter,inbox,verify");
+            Check("要人处理的原因写清楚", r.ExitCode == 2 && Show(r) == "enter:blocked,inbox:skipped,verify:skipped" && r.Results[0].Detail.Contains("条款") && r.Restarts == 0, Show(r));
         }
 
         static void TroubleTests()

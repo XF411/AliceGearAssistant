@@ -29,8 +29,8 @@ RUN = A + "runtime/results/20261227-01.json"
 OFF = b"# mine\r\n[General]\r\nenabled=false\r\ntarget_assembly=BepInEx\\core\\BepInEx.Preloader.dll\r\n"
 OFF_OLD = b"[UnityDoorstop]\r\nenabled=false\r\ntargetAssembly=BepInEx\\core\\BepInEx.Preloader.dll\r\n"
 # 允许的拒绝：每种都要写清下一步
-REFUSE = {"游戏开着": "游戏还开着。先关掉", "权限": "没有写入权限", "BepInEx 6": "请先卸掉 BepInEx 6", "32 位": "32 位.*移到别的文件夹", "别的工具": "别的 mod 工具.*卸掉它",
-          "写不进去": "(正被别的程序占着|写不进去|磁盘满了|读不了).*再", "杀毒": "不见了.*隔离区.*修复", "汉化未完成": "汉化上次没有完成.*没有改动任何文件.*重试", "身份": "组件|不匹配", "链接": "是链接.*换回.*再试一次"}
+REFUSE = {"错放组件": "另一个组件.*移到游戏目录外.*安装", "游戏开着": "游戏还开着。先关掉", "权限": "没有写入权限", "BepInEx 6": "请先卸掉 BepInEx 6", "32 位": "32 位.*移到别的文件夹", "别的工具": "别的 mod 工具.*卸掉它",
+          "写不进去": "(正被别的程序占着|写不进去|磁盘满了|读不了).*再", "杀毒": "不见了.*隔离区.*修复", "汉化未完成": "汉化上次没有完成.*没有改动任何文件.*重试", "链接": "是链接.*换回.*再试一次"}
 CASES, TAGS, NEWZH = {}, {}, set()
 work = apps = None
 
@@ -99,7 +99,7 @@ class Game:
     def __init__(self, folder="游戏 目录 & (1)", root=None):
         self.box = work / f"g{next(self.count)}"
         self.digests, self.placed = {}, set()
-        self.generated, self.reported = {}, {}
+        self.generated, self.reported, self.outside = {}, {}, {}
         self.g = root or self.box / folder / "alicegearaegisexe"
         self.mine, self.said, self.log, self.n, self.touched = {}, [], [], 0, False
         for name, data in {"alice_main.exe": b"game", "alice_main_Data/globalgamemanagers": b"game data", "存档/save.dat": b"\1\2\3"}.items():
@@ -225,20 +225,15 @@ class Game:
         return subprocess.Popen(self.command(key, act, game), cwd=self.box, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 creationflags=subprocess.CREATE_NO_WINDOW, env=dict(os.environ, TEMP=str(tmp), TMP=str(tmp)))
 
-    def run(self, key, act="install", refuse=None, game=None, damaged=None):
+    def run(self, key, act="install", refuse=None, game=None):
         """refuse 是预期的拒绝，不写就必须成功。旧工具不判成败，只记下来。"""
         before = self.tree()
-        directories = sorted(str(p.relative_to(self.g)) for p in self.g.rglob("*") if p.is_dir()) if refuse or damaged else []
+        directories = sorted(str(p.relative_to(self.g)) for p in self.g.rglob("*") if p.is_dir()) if refuse else []
         mine = self.precious() if key in ("N", "Zn") else None
         p = self.start(key, act, game)
         out, err = (x.decode("utf-8-sig", "replace").strip() for x in p.communicate(timeout=55))
         text = err if key[0] != "Z" else out + err
         after = self.tree()
-        repair = (key == "N" and act == "install" and p.returncode == 4 and damaged
-                  and text.startswith(damaged[0].replace("/", "\\") + " 和现有的 BepInEx 5.4 不匹配")
-                  and self.read(damaged[0]) == b"x" * 99)
-        if repair:
-            refuse = "身份"
         event(self, key, act, p.returncode, before, after, text, expected=refuse)
         if act == "check":
             need(before == after, "检查修改了目录")
@@ -280,17 +275,36 @@ class Game:
             need(not self.scraps(), f"留下临时文件 {self.scraps()}")
             if act == "install":
                 self.bootable()
-        if repair:
-            # 只准复原这串里刻意损坏、且拒绝信息准确指名的原组件。原目录逐项未动已在上方核实。
-            self.put(*damaged)
-            event(self, "player", "follow-notice", 0, after, self.tree(), "用原组件复原本次注入损坏的 " + damaged[0])
-            return self.run(key, act)
         return text
+
+    def zh_retry(self, act, name):
+        """只处理测试主动放入的两个冲突样本。拒绝时目录须未变，移到夹具外层再重试原操作。"""
+        sample, reason = {INI: (b"what is this", r"doorstop_config\.ini"), PROXY: (b"x" * 99, r"winhttp\.dll")}[name]
+        need(self.read(name) == sample, "冲突不是本组主动放入的样本 " + name)
+        self.run("Zn", act, refuse=reason)
+        before = self.tree()
+        saved = self.box / f"冲突件-{len(self.outside)}-{name}"
+        need(not saved.exists(), "冲突件会被覆盖")
+        self.path(name).rename(saved)
+        self.outside[saved] = (name, sample)
+        if self.mine.get(sha(sample)) == name:
+            del self.mine[sha(sample)]
+        need(saved.read_bytes() == sample, "移开时损坏了样本")
+        event(self, "player", "follow-notice", 0, before, self.tree(), "按提示在目录外单独保存冲突样本后重试 " + name,
+              outside={name:sha(saved.read_bytes())})
+        self.run("Zn", act)
+        self.check_outside()
+
+    def check_outside(self):
+        for saved, (name, sample) in self.outside.items():
+            need(saved.read_bytes() == sample, "重试后移开的原件已经改变 " + name)
+            now = self.tree()
+            event(self, "player", "follow-notice", 0, now, now, "复核目录外原件 " + name, outside={name:sha(saved.read_bytes())})
 
     def scraps(self):
         return [f for f in self.tree() if not f.startswith(KEPT + "/") and f.endswith(".aga-new")]
 
-    def bootable(self):
+    def bootable(self, plugin=DLL):
         """引导真能把插件带起来：winhttp.dll、配置、预加载器是同一代，配置开着，插件是新的。"""
         proxy, config = self.read(PROXY) or b"", (self.read(INI) or b"").decode("latin1")
         old = b"Doorstop" not in (self.read("BepInEx/core/BepInEx.Preloader.dll") or b"Doorstop")
@@ -304,7 +318,7 @@ class Game:
                 values.setdefault(m[1].lower(), m[2])
         need(values.get(key.lower(), "").strip('"').replace("\\", "/").lower().removeprefix("./") == "bepinex/core/bepinex.preloader.dll" and values.get("enabled", "true").lower() == "true", f"配置没打开或指错了 {config}")
         need(all(self.read("BepInEx/core/" + n) for n in ("0Harmony.dll", "BepInEx.dll", "BepInEx.Preloader.dll", "Mono.Cecil.dll", "MonoMod.Utils.dll", "HarmonyXInterop.dll")), "引导缺文件")
-        need(self.has(DLL), "插件没装上")
+        need(self.has(plugin), "插件没装上 " + plugin)
         need(all(self.read(n) for n in loader() if n.endswith(".dll")), "引导组件不完整")
 
     # ── 结论 ──
@@ -679,13 +693,13 @@ for title, prepare in SETUPS.items():
             if via and via[0] == "Z":
                 need(g.run(via, "uninstall") == 0, g.log[-1])
             try:
-                if other and via and via[0] == "Z":      # 别的插件还在时，旧汉化自己就不放回备份、也不说
+                if other and via in ("Z1", "Z2"):      # 别的插件还在时，旧汉化自己就不放回备份、也不说
                     g.base |= {INI + ".zhcn-backup", PROXY + ".zhcn-backup"}
                 g.done(clean=False)
+                now = g.tree()
                 if via == "Zn" and title == "配置写坏了":
                     need(saved.read_bytes() == b"what is this", "移开的原件变了")
                     event(g, "player", "follow-notice", 0, now, now, "重试后核对目录外原件", outside={INI: sha(saved.read_bytes())})
-                now = g.tree()
                 # 只有别的插件还要用引导时，才不放回去，但要说
                 moved = [f for f, h in original.items() if now.get(f) != h]
                 if other and moved:
@@ -1679,7 +1693,6 @@ for part in range(6):
         rnd = random.Random(f"ops{part}{SEED}")
         for i in range(ROUNDS):
             g = Game()
-            damaged = None
             rnd.choice([own_none, own_off, own_four, *SETUPS.values()])(g)
             try:
                 for _ in range(9):
@@ -1688,15 +1701,19 @@ for part in range(6):
                         op = "Z2" + op[-1]
                     g.log.append("── " + op)
                     if op[-1] in "+-" and op != "断":
-                        g.run(op[:-1], "install" if op[-1] == "+" else "uninstall", damaged=damaged)
+                        act = "install" if op[-1] == "+" else "uninstall"
+                        if op == "Zn+" and g.read(INI) == b"what is this":
+                            g.zh_retry(act, INI)
+                        elif op.startswith("Zn") and g.read(PROXY) == b"x" * 99:
+                            g.zh_retry(act, PROXY)
+                        else:
+                            g.run(op[:-1], act)
                     elif op in ("玩", "改设置"):
                         g.play(True, op == "改设置")
                     elif op == "改配置" and g.has(INI):
                         g.put(INI, g.read(INI) + f"# {i} {rnd.random()}\r\n".encode())
                     elif op in ("删", "弄坏"):
                         f = rnd.choice([PROXY, INI, CORE, DLL, INI + ".zhcn-backup", "BepInEx/core/0Harmony20.dll"])
-                        if f == "BepInEx/core/0Harmony20.dll" and op == "弄坏" and g.read(f) not in (None, b"", b"x" * 99):
-                            damaged = f, g.read(f)
                         g.mine = {h: n for h, n in g.mine.items() if n != f}      # 玩家自己弄没的
                         g.drop(f) if op == "删" else g.has(f) and g.put(f, rnd.choice([b"", b"x" * 99]))
                         g.log.append(f)
@@ -1707,18 +1724,19 @@ for part in range(6):
                     elif op == "断":
                         kill(g, "N", rnd.choice(["install", "uninstall"]), rnd)
                 g.drop("BepInEx/plugins/Other/other.dll")
-                final(g, damaged)
+                final(g)
+                g.check_outside()
             except Wrong as e:
                 raise Wrong(f"第 {i} 串：{e}\n" + "\n".join(g.log))
             finally:
                 shutil.rmtree(g.box, True)
 
 
-def final(g, damaged=None):
+def final(g):
     """乱来一通以后，照着提示都能装好、都能卸掉。"""
     if g.has(PROXY) and g.read(PROXY) == b"x" * 99:
         g.drop(PROXY)
-    g.run("N", damaged=damaged), g.play(True), g.run("N", "uninstall")
+    g.run("N"), g.play(True), g.run("N", "uninstall")
     need(not any(f.startswith(A) and not f.endswith(".dll") for f in g.tree()), "插件文件夹没清空")
 
 
@@ -1881,7 +1899,199 @@ def _():
             need(len(saved)==1 and KEPT in "".join(g.said), "未按原相对路径另存旧汉化可能删除的用户文件 " + path)
 
 
+
+def overlay_order(order, remove):
+    g = Game()
+    for tool in order:
+        g.run(tool)
+        g.play(True)
+    g.bepinex("x64")
+    original = loader("x64")
+    for i,tool in enumerate(remove):
+        g.run(tool, "uninstall")
+        changed = [p for p,b in original.items() if g.read(p) != b]
+        need(not changed, f"{order} 卸 {tool} 后改动玩家后装的完整 5.4.21 {changed}")
+        if i+1 < len(remove):
+            peer = remove[i+1]
+            need(good_zh(g) if peer == "Zn" else g.has(DLL) and sha(g.read(DLL)) == Game.plugin, "共装时保留方载荷有变化")
+            g.bootable(Z+"AliceGearZhCN.dll" if peer == "Zn" else DLL)
+    need(not g.has(DLL) and not g.has(Z+"AliceGearZhCN.dll"), "双卸后还有活动插件")
+    g.kept()
+
+
+@case("安装后玩家改装完整旧引导 仅助手", "preinstalled")
+def _():
+    overlay_order(("N",), ("N",))
+
+
+@case("第三方组件可用或损坏", "preinstalled", "recover")
+def _():
+    # 模拟同名、不同小版本的依赖，仅在内存改夹具中的元数据，不把它当成历史包或更早版本的真实安装。
+    g = Game()
+    g.bepinex("x64")
+    name = "BepInEx/core/0Harmony.dll"
+    data = bytearray(g.read(name))
+    marker = bytes.fromhex("048000000200090000000000")
+    need(data.count(marker) == 1, "模拟用版本位置不唯一")
+    data[data.index(marker)+6] = 7
+    g.own(name, bytes(data))
+    g.own("BepInEx/plugins/Other/Other.dll", b"MZother")
+    need(g.run("A3") == 0 and g.read(name) == data, "旧助手无法保留模拟组件")
+    g.play(True)
+    g.run("N"), g.run("N","check"), g.run("N","uninstall")
+    g.back()
+    need(g.read(name) == data and g.has(PROXY), "可读取的同名依赖被替换")
+    for change, sample in itertools.product(("丢记录", "移动目录"), ("全零", "截短")):
+        g = Game()
+        g.run("N"), g.play(True)
+        if change == "丢记录":
+            g.drop(REC, REC+".recovery")
+        else:
+            dest = g.box / "新位置" / "alicegearaegisexe"
+            dest.parent.mkdir()
+            need(dest.resolve().is_relative_to(work) and g.g.resolve().is_relative_to(work), "移动范围不对")
+            g.g.rename(dest)
+            g.g = dest
+        name = "BepInEx/core/MonoMod.Utils.dll"
+        old = g.read(name)
+        damaged = bytes(len(old)) if sample == "全零" else old[:128]
+        g.own(name, damaged)
+        text = g.run("N")
+        need(KEPT in text and g.read(name) == old, f"{change} {sample} 没补好组件或没说放哪了")
+        g.run("N","check"), g.run("N"), g.run("N","uninstall")
+        keep = [n for n,h in g.tree().items() if n.startswith(KEPT+"/") and n.endswith("/"+name) and h == sha(damaged)]
+        need(len(keep) == 1, f"{change} {sample} 未留原件或重复另存 {keep}")
+        g.kept()
+
+
+@case("按提示移开错放的程序集再补装", "conflict")
+def _():
+    g = Game()
+    g.bepinex()
+    path = "BepInEx/core/BepInEx.Preloader.dll"
+    g.own(path, g.read(CORE))
+    g.run("N", "install", refuse="错放组件")
+    saved = g.box / "错放文件"
+    before = g.tree()
+    g.path(path).rename(saved)
+    need(saved.read_bytes() == loader()[CORE], "拒绝时动了错放的程序集")
+    event(g, "player", "follow-notice", 0, before, g.tree(), "按提示移出错放的有效程序集", outside={path:sha(saved.read_bytes())})
+    g.run("N"), g.run("N", "check")
+    need(g.read(path) == loader()[path], "未补正确的预加载器")
+    g.run("N", "uninstall")
+    now = g.tree()
+    need(saved.read_bytes() == loader()[CORE] and all(g.read(n) == b for n,b in loader().items() if n != path), "用户原件不符")
+    event(g, "player", "follow-notice", 0, now, now, "核对目录外错放的程序集和原引导", outside={path:sha(saved.read_bytes())})
+
+
+@case("其他插件的联接不进入", "conflict")
+def _():
+    for path in ("BepInEx/plugins/Other", "BepInEx/plugins/Other/data"):
+        g = Game()
+        need(g.run("A3") == 0, "旧助手没装上")
+        out = g.box / "另一块盘"
+        out.mkdir()
+        link = g.path(path)
+        link.parent.mkdir(parents=True, exist_ok=True)
+        need(link.parent.resolve().is_relative_to(work) and out.resolve().is_relative_to(work), "联接越界")
+        (out / "AliceGearAssistant.dll").write_bytes(b"MZmine")
+        (out / "外部文件").write_bytes(b"outside")
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(out)], capture_output=True, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            for act in ("install","check","uninstall"):
+                g.run("N",act)
+                need(link.resolve() == out.resolve() and {p.name:p.read_bytes() for p in out.iterdir()} ==
+                     {"AliceGearAssistant.dll":b"MZmine","外部文件":b"outside"}, "越过第三方联接 " + path)
+            need(not g.has(DLL) and g.has(PROXY) and g.has(CORE), "应卸掉助手，保留供其他插件使用的引导")
+        finally:
+            need(link.parent.resolve().is_relative_to(work) and link.resolve() == out.resolve(), "联接位置异常")
+            os.rmdir(link)
+
+
+@case("核实临时件来源再清理", "incomplete")
+def _():
+    g = Game()
+    g.run("N")
+    g.put(CORE+".aga-new", loader()[CORE])
+    g.put(DLL+".aga-new", g.read(DLL))
+    g.put(INI+".zhcn-backup.aga-new", b"player config")
+    g.put("BepInEx/core/0Harmony.dll.aga-new", b"notes")
+    g.run("N")
+    saved = {p:h for p,h in g.tree().items() if p.startswith(KEPT+"/")}
+    need(len(saved)==2 and any(p.endswith("/"+INI+".zhcn-backup.aga-new") and h==sha(b"player config") for p,h in saved.items())
+         and any(p.endswith("/BepInEx/core/0Harmony.dll.aga-new") and h==sha(b"notes") for p,h in saved.items()),
+         "自己写完的待替换件不应另存，未知临时件和备份必须保留")
+    g.run("N","uninstall")
+    need(all(g.tree().get(p)==h for p,h in saved.items()), "卸载动了已保留的临时文件")
+
+
 if HAS_ZN:
+    @case("安装后玩家改装完整旧引导 仅汉化", "preinstalled")
+    def _():
+        overlay_order(("Zn",), ("Zn",))
+
+    for start, first in itertools.product(("N", "Zn"), repeat=2):
+        @case(f"安装后玩家改装完整旧引导 先装{start}先卸{first}", "preinstalled")
+        def _(start=start, first=first):
+            overlay_order((start, "N" if start == "Zn" else "Zn"), (first, "N" if first == "Zn" else "Zn"))
+
+    @case("两新版完整或残缺旧引导交接", "preinstalled")
+    def _():
+        interop = "BepInEx/core/HarmonyXInterop.dll"
+        old = loader("x64")
+        for damaged, start, first in itertools.product((None, PROXY, INI, "BepInEx/core/BepInEx.Preloader.dll", interop),
+                                                      ("Zn", "N"), ("Zn", "N")):
+            g = Game()
+            keep = {p:b for p,b in old.items() if p != damaged}
+            if damaged == interop:
+                keep[interop] = old[interop][:128]
+            for p,b in keep.items():
+                g.own(p, b)
+            other = "Zn" if start == "N" else "N"
+            last = "Zn" if first == "N" else "N"
+            context = f"{damaged} 先装 {start} 先卸 {first}"
+            for tool, action in ((start, "install"), (other, "install"), (first, "uninstall"), (last, "uninstall")):
+                g.run(tool, action)
+                if action == "install" or tool == first:
+                    alive = tool if action == "install" else last
+                    if alive == "N":
+                        need(g.has(DLL) and sha(g.read(DLL)) == Game.plugin, context + " 助手没有保留")
+                        g.bootable()
+                    else:
+                        need(good_zh(g), context + " 汉化没有保留")
+                        g.bootable(Z + "AliceGearZhCN.dll")
+                    if action == "install" and tool == other:
+                        need(good_zh(g) and g.has(DLL) and sha(g.read(DLL)) == Game.plugin, context + " 共装后载荷不齐")
+                if damaged is None:
+                    g.back()
+            tree = g.tree()
+            for p,b in keep.items():
+                # 新旧两套里字节相同的文件也按原路径逐件核对，避免用同哈希的别处文件代替。
+                copies = [n for n,h in tree.items() if n.startswith(KEPT+"/") and n.endswith("/"+p) and h == sha(b)]
+                need(g.read(p) == b or copies and KEPT in "\n".join(g.said), context + " 原件未保留或未说明 " + p)
+            need(not g.has(DLL) and not g.has(Z+"AliceGearZhCN.dll"), context + " 双卸仍有活动插件")
+
+    @case("汉化拒绝损坏配置或代理后按提示重试", "recover")
+    def _():
+        g = Game()
+        SETUPS["配置写坏了"](g)
+        g.run("N"), g.run("N", "uninstall")
+        need(g.read(INI) == b"what is this", "未放回原配置")
+        g.zh_retry("install", INI)
+        g.bootable(Z+"AliceGearZhCN.dll")
+        g.run("Zn", "uninstall")
+        g.back()
+        g.check_outside()
+
+        g = Game()
+        SETUPS["5.4.23.6 缺 winhttp、旧配置"](g)
+        need(g.run("A3") == 0 and g.read(PROXY) == loader()[PROXY], "未装入历史代理")
+        g.put(PROXY, b"x" * 99)
+        g.run("N", "uninstall")
+        g.zh_retry("uninstall", PROXY)
+        g.back()
+        g.check_outside()
+
     for action, first in itertools.product(("install", "uninstall"), ("N", "Zn")):
         @case(f"双新包中断 {action} 先卸 {first}", "recover", "edited", "incomplete")
         def _(action=action, first=first):

@@ -201,6 +201,7 @@ namespace AliceGearAssistant
 
         void FinishRound()
         {
+            Round.Interrupted = giveUp != null;
             Round.FinishedAt = DateTimeOffset.Now;
             Busy = false;
             stopping = false;

@@ -47,9 +47,25 @@ namespace AliceGearAssistant.Launcher.Tests
                     Test("--check", "--game", root);
                 }
                 Program.Check("拒绝后设置未变", File.ReadAllText(path) == initial);
+                var dll = Path.Combine(root, @"BepInEx\plugins\AliceGearAssistant\AliceGearAssistant.dll");
+                using (File.Open(dll, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    var args = new[] { "--run", "inbox", "--exit", "--game", root };
+                    var result = (int)mainEntry.Invoke(null, new object[] { args });
+                    var last = RunReport.Last();
+                    Program.Check("插件被占用时以 4 退出，说明原因且没有运行或联网", result == RunReport.NotStarted
+                        && last?.Problem.Contains("占用") == true && last.Count("skipped") == 1 && GameProcess.Find(root) == 0
+                        && !File.Exists(Path.Combine(root, "quit.log")) && requests == 0, result + " " + last?.Problem);
+                }
                 Test("--run", "analyze_loop,inbox,free_gacha", "--exit", "--game", root);
                 Program.Check("命令行结束的是本次启动的无窗口夹具", GameProcess.Find(root) == 0);
                 var damaged = File.ReadAllBytes(path);
+                File.WriteAllText(path, "{\"gameDir\":" + Json.Write(root) + ",\"checkUpdates\":\"x\"}");
+                var original = File.ReadAllBytes(path);
+                var before = Directory.GetFiles(Settings.LocalDir, "settings.json*.bad");
+                for (int i = 0; i < 3; i++) Test("--check");
+                Program.Check("只读检查不新建副本、不改原件、不联网", before.SequenceEqual(Directory.GetFiles(Settings.LocalDir, "settings.json*.bad"))
+                    && File.ReadAllBytes(path).SequenceEqual(original) && requests == 0);
                 File.WriteAllText(path, "{设置有误");
                 Test("--run", "inbox", "--exit", "--game", root);
                 Program.Check("损坏时命令行仍可运行，留下原件且不联网", Directory.GetFiles(Settings.LocalDir, "settings.json*.bad")

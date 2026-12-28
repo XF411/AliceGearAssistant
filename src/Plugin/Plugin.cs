@@ -58,7 +58,8 @@ namespace AliceGearAssistant
             };
             resident = StartResident();
             quit = new QuitGate(() => runner.Busy, () => GameState.Api.Ok,
-                () => GameState.Battle != null, () => GameState.PageName);
+                () => GameState.Battle != null, () => GameState.PageName,
+                () => runner.Round?.Interrupted == true && runner.Round.Results.Exists(r => r.Restart) && Pregame.Dead);
             var api = new Api(runner)
             {
                 Resident = resident,

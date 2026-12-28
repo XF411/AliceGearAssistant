@@ -21,6 +21,8 @@ namespace AliceGearAssistant.FakeGame
         internal static readonly string root = AppDomain.CurrentDomain.BaseDirectory;
         static readonly string runtime = Path.Combine(root, "BepInEx", "plugins", "AliceGearAssistant", "runtime");
         internal static string scenario;
+        internal static TaskEnd simulatedError;
+        internal static bool battleLost;
         internal static IntPtr window;
 
         static void Main()
@@ -41,10 +43,12 @@ namespace AliceGearAssistant.FakeGame
             var main = new MainThread();
             var quit = false;
             var runner = new Runner(FakeTask.All()) { ReadGem = () => 1500, Finished = Save };
+            runner.Trouble = () => simulatedError;
             var resident = new FakeResident();
             var gate = new QuitGate(() => runner.Busy, () => true,
-                () => scenario == "battle" || scenario == "restartbattle" || scenario == "latebattle",
-                () => scenario == "room" ? "Pages.BattleRoom.Create" : "HomeTop");
+                () => scenario == "battle" || scenario == "restartbattle" || scenario == "latebattle" || battleLost,
+                () => scenario == "room" ? "Pages.BattleRoom.Create" : "HomeTop",
+                () => runner.Round?.Interrupted == true && runner.Round.Results.Exists(r => r.Restart) && battleLost && scenario == "terminal");
             var api = new Api(runner)
             {
                 Resident = resident.All,
@@ -84,6 +88,10 @@ namespace AliceGearAssistant.FakeGame
             }
             var answer = api.Handle(r);
             if (old && r.Path == "/status") ((Dictionary<string, object>)answer).Remove("resident");
+            if (scenario == "otherround" && r.Path == "/status" && answer is Dictionary<string, object> state
+                && state["results"] is List<object> rows && rows.Count > 0)
+                ((Dictionary<string, object>)rows[0])["task"] = "wrong";
+            if (scenario == "oldstatus" && r.Path == "/status") ((Dictionary<string, object>)answer).Remove("interrupted");
             return answer;
         }
 

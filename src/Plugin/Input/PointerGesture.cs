@@ -57,15 +57,11 @@ namespace AliceGearAssistant
                 prepare();
                 VirtualPointer.Press();
                 pressed();
+                // 按下已生效。先完成松开并让界面处理，收尾才能看到刚建好的房间。
                 yield return null;
-                Runner.ThrowIfStopping();
                 yield return null;
                 var until = Clock.Now + hold;
-                while (Clock.Now < until)
-                {
-                    Runner.ThrowIfStopping();
-                    yield return null;
-                }
+                while (Clock.Now < until) yield return null;
             }
             finally { VirtualPointer.Off(); }
             for (var i = 0; i < 3; i++) yield return null;

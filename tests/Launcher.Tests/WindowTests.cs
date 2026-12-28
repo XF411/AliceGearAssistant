@@ -409,7 +409,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Open();
             Click("开始");
             Until("跑完", () => !model.IsRunning, 40);
-            Program.Check("总结写在最上面", model.Headline == "完成 7 项，2 项要你处理，1 项还没解锁", model.Headline);
+            Program.Check("总结写在最上面", model.Headline == "1 项要你处理，9 项没有执行", model.Headline);
             Program.Check("原因直接看得到", model.Steps.Any(s => s.Label == "要你处理" && s.Detail.Contains("服务条款")));
             Program.Check("定时提示", model.ScheduleHint.StartsWith("下次"), model.ScheduleHint);
             Shot("4-跑完有要处理的");
@@ -418,7 +418,7 @@ namespace AliceGearAssistant.Launcher.Tests
             Shot("5-最小窗口");
             window.Close();
             Open();
-            Program.Check("重开后还看得到今天那一轮", model.Headline.StartsWith("完成 7 项") && model.StepsNote.EndsWith("跑完") && model.Mood == "warn", model.Headline + model.StepsNote);
+            Program.Check("重开后还看得到今天那一轮", model.Headline.StartsWith("1 项要你处理") && model.StepsNote.EndsWith("跑完") && model.Mood == "warn", model.Headline + model.StepsNote);
             window.Close();
 
             // 系统消息框

@@ -41,31 +41,11 @@ namespace AliceGearAssistant.Launcher
             return history.ContainsKey(Sha(data) + " " + path);
         }
 
-        // 同一进程内重复装入同一批只读资源会抛 FileLoadException。首次读取后只缓存程序集名。
-        static readonly Dictionary<string, string> identities = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        static AssemblyName Identity(string path)
+        /// <summary>只读程序集名，不执行文件。旧版可用的依赖不要求与随包的小版本相同。</summary>
+        public static string ManagedName(string file)
         {
-            lock (identities)
-            {
-                if (!identities.TryGetValue(path, out var name))
-                    identities[path] = name = Assembly.ReflectionOnlyLoad(Loader[path]).GetName().FullName;
-                return new AssemblyName(name);
-            }
-        }
-
-        /// <summary>检查玩家已有的组件。只查程序集清单，不执行里面的代码。</summary>
-        public static bool Compatible(string path, string file)
-        {
-            try
-            {
-                var actual = AssemblyName.GetAssemblyName(file);
-                var expected = Identity(path);
-                if ((expected.Name == "BepInEx" || expected.Name == "BepInEx.Preloader") && actual.Version.Major == 5 && actual.Version.Minor == 4)
-                    expected.Version = actual.Version;
-                return string.Equals(actual.FullName, expected.FullName, StringComparison.OrdinalIgnoreCase);
-            }
-            catch (Exception error) when (error is BadImageFormatException || error is FileLoadException) { return false; }
+            try { return AssemblyName.GetAssemblyName(file).Name; }
+            catch (Exception error) when (error is BadImageFormatException || error is FileLoadException) { return null; }
         }
 
         static Dictionary<string, byte[]> ReadLoader()

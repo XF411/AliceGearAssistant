@@ -55,31 +55,61 @@ namespace AliceGearAssistant.Launcher
         /// <summary>本次恢复时提示实际保存的原件名，不写进下次设置。</summary>
         public string RecoveryNotice { get; private set; }
 
-        public static Settings Load()
+        public static Settings Load() => Read(true);
+
+        /// <summary>只查安装状态时不写文件。</summary>
+        internal static Settings Inspect() => Read(false);
+
+        static Settings Read(bool preserve)
         {
-            try { return Read(); }
+            try { return Parse(preserve); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
                 throw new UserError("读不到设置，原来的设置还在，请关掉占用它的程序再打开。\n" + FilePath);
             }
         }
 
-        static Settings Read()
+        static string Preserve(byte[] source)
+        {
+            // 仅当内容也相同时才复用已有副本。保留每份不同的原件，包括空文件。
+            foreach (var path in Directory.EnumerateFiles(LocalDir, "settings.json*.bad"))
+            {
+                try
+                {
+                    var file = new FileInfo(path);
+                    if ((file.Attributes & FileAttributes.ReparsePoint) == 0 && file.Length == source.Length
+                        && File.ReadAllBytes(path).SequenceEqual(source)) return file.Name;
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            }
+            var copy = FilePath + ".bad";
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            for (var i = 1; File.Exists(copy); i++) copy = FilePath + "." + stamp + "-" + i + ".bad";
+            using (var stream = new FileStream(copy, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                stream.Write(source, 0, source.Length);
+            return Path.GetFileName(copy);
+        }
+
+        static Settings Parse(bool preserve)
         {
             var s = new Settings();
             object o = null;
-            try { o = Json.Parse(File.ReadAllText(FilePath, new UTF8Encoding(false, true))); }
+            byte[] source;
+            try { source = File.ReadAllBytes(FilePath); }
             catch (FileNotFoundException) { return s; }
             catch (DirectoryNotFoundException) { return s; }
+            try
+            {
+                using (var reader = new StreamReader(new MemoryStream(source), new UTF8Encoding(false, true)))
+                    o = Json.Parse(reader.ReadToEnd());
+            }
             catch (Exception e) when (e is FormatException || e is DecoderFallbackException) { }
             if (!(o is Dictionary<string, object> map) || map.TryGetValue("checkUpdates", out var check) && !(check is bool))
             {
-                // 无法确认原来的联网选择时保持关闭。保留每次的损坏原件，能读的其余设置继续用。
-                var copy = FilePath + ".bad";
-                var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                for (var suffix = 1; File.Exists(copy); suffix++) copy = FilePath + "." + stamp + "-" + suffix + ".bad";
-                File.Copy(FilePath, copy);
-                s.RecoveryNotice = "设置文件内容有误，已恢复默认，原来的存成了 " + Path.GetFileName(copy);
+                // 无法确认原来的联网选择时保持关闭。能读的其余设置继续用。
+                s.RecoveryNotice = preserve
+                    ? "设置文件内容有误，已恢复默认，原来的存成了 " + Preserve(source)
+                    : "设置文件内容有误，只检查安装状态，原文件未改动。";
                 s.CheckUpdates = false;
                 if (!(o is Dictionary<string, object>)) return s;
             }

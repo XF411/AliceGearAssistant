@@ -25,7 +25,7 @@ namespace AliceGearAssistant.Launcher
         const string Record = PluginDir + @"\installed.json", ZhRecord = Plugins + @"\AliceGearZhCN\installed.json", ZhDll = Plugins + @"\AliceGearZhCN\AliceGearZhCN.dll", Copy = ".recovery";
         const string Core = @"BepInEx\core\BepInEx.dll", Preloader = @"BepInEx\core\BepInEx.Preloader.dll", Proxy = "winhttp.dll", Config = "doorstop_config.ini", Log = @"BepInEx\LogOutput.log";
         const string Fresh = ".aga-new", Backup = ".zhcn-backup", Kept = "AliceGear-保留", Mute = Runtime + @"\resident.json";
-        const string NotMine = "没有记录能确认 BepInEx 是助手装的，留着没动。确定没有其他插件在用时，可以先移出 winhttp.dll 和 doorstop_config.ini。BepInEx 文件夹里可能还有你的设置和日志";
+        const string NotMine = "没有记录能确认 BepInEx 是助手装的，留着没动。确定没有其他插件在用时，可以先移出 winhttp.dll。BepInEx 文件夹里可能还有你的设置和日志";
         const string AntiVirus = " 不见了，可能是被杀毒软件隔离了。请查看隔离区或保护历史记录，确认安装包来源可靠后再点“修复”。如果又被移除，请先停下来，把提示截图发给提供安装包的人";
         // BepInEx 运行后自己写的。永远留着现在这份，不拿旧的换
         static readonly string[] loaderLeftovers = { @"BepInEx\config\BepInEx.cfg", Log, @"BepInEx\cache\chainloader_typeloader.dat", @"BepInEx\cache\harmony_interop_cache.dat" };
@@ -62,7 +62,23 @@ namespace AliceGearAssistant.Launcher
         bool Filled(string relative) => Has(relative) && new FileInfo(At(relative)).Length > 0;
         static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
         static bool In(IEnumerable<string> list, string path) => list?.Contains(path, StringComparer.OrdinalIgnoreCase) == true;
-        List<string> Files(string dir) => !Directory.Exists(At(dir)) ? new List<string>() : Directory.GetFiles(At(dir), "*", SearchOption.AllDirectories).Select(f => dir + f.Substring(At(dir).Length)).ToList();
+        // 先看联接本身，再决定是否进入。不能先递归枚举再过滤，目标可能在游戏外面。
+        IEnumerable<(string Path, bool Link)> Entries(IEnumerable<string> roots)
+        {
+            var todo = new Stack<string>(roots);
+            while (todo.Count > 0)
+            {
+                var path = touching = todo.Pop();
+                var full = At(path);
+                if (!File.Exists(full) && !Directory.Exists(full)) continue;
+                var attr = File.GetAttributes(full);
+                if ((attr & FileAttributes.ReparsePoint) != 0) yield return (path, true);
+                else if ((attr & FileAttributes.Directory) == 0) yield return (path, false);
+                else foreach (var child in Directory.EnumerateFileSystemEntries(full)) todo.Push(path + child.Substring(full.Length));
+            }
+        }
+
+        List<string> Files(string dir) => Entries(new[] { dir }).Where(f => !f.Link).Select(f => f.Path).ToList();
 
         // ───── 是谁的 ─────
 
@@ -101,8 +117,11 @@ namespace AliceGearAssistant.Launcher
 
         /// <summary>5.4.21 和更早的 BepInEx。</summary>
         bool OldLoader => Filled(Preloader) && !Text(Preloader).Contains("Doorstop");
-        /// <summary>玩家的旧版缺了配套的 winhttp.dll。包里没有旧版的，只能整套换掉，卸载时再整套放回去。</summary>
-        bool Unfixable => OldLoader && Theirs() && !ReadsFrom(legacy);
+        bool Usable(string path) => Filled(path) && (Ours(path) || ManagedName(At(path)) != null);
+        /// <summary>旧引导配套时原样保留。缺旧代理、旧预加载器或依赖损坏时，先保留原套再换成同一代。</summary>
+        bool Unfixable => Theirs() && (OldLoader
+            ? !ReadsFrom(legacy) || LoaderFiles.Keys.Any(f => f.StartsWith(@"BepInEx\core\") && f.EndsWith(".dll") && !Usable(f))
+            : !Usable(Preloader) && ReadsFrom(legacy));
 
         /// <summary>winhttp.dll 是 64 位的，读的是这一代配置。两代的特征都没有就当它是。</summary>
         bool ReadsFrom(string[] format)
@@ -155,29 +174,21 @@ namespace AliceGearAssistant.Launcher
             }
         }
 
-        // 不沿目录联接把插件或备份写进游戏之外。只遍历两款工具会访问的位置。
+        static bool Under(string path, string dir) => Same(path, dir) || path.StartsWith(dir + "\\", StringComparison.OrdinalIgnoreCase);
+
+        // 只有其他插件下面的联接可以原样留着，助手自身和两款工具共用的位置必须在游戏目录里。
         string LinkProblem()
         {
-            var todo = new Stack<string>(new[] { "BepInEx", Kept });
-            foreach (var path in LoaderFiles.Keys.Where(f => !f.Contains("\\")))
-                foreach (var suffix in new[] { "", Backup, Fresh, Backup + Fresh })
-                    if (Has(path + suffix)) todo.Push(path + suffix);
-            while (todo.Count > 0)
-            {
-                var path = touching = todo.Pop();
-                var full = At(path);
-                if (!File.Exists(full) && !Directory.Exists(full)) continue;
-                var attr = File.GetAttributes(full);
-                if ((attr & FileAttributes.ReparsePoint) != 0)
+            var rootFiles = LoaderFiles.Keys.Where(f => !f.Contains("\\"))
+                .SelectMany(f => new[] { f, f + Backup, f + Fresh, f + Backup + Fresh });
+            foreach (var (path, link) in Entries(rootFiles.Concat(new[] { "BepInEx", Kept })))
+                if (link && (Same(path, Plugins) || !Under(path, Plugins) || Under(path, PluginDir) || Under(path, Plugins + @"\AliceGearZhCN")))
                     return path + " 是链接，不能确认文件实际会写到哪里。请先把它换回游戏目录里的普通文件或文件夹，再试一次";
-                if ((attr & FileAttributes.Directory) != 0)
-                    foreach (var file in Directory.EnumerateFileSystemEntries(full)) todo.Push(path + file.Substring(full.Length));
-            }
             return null;
         }
 
         /// <summary>装不了的原因，没有是 null。</summary>
-        string Blocked()
+        string Blocked(bool installing = true)
         {
             if (PartnerBusy) return WaitForPartner;
             if (Has(@"BepInEx\core\BepInEx.Core.dll")) return "游戏里装着 BepInEx 6，插件要用 BepInEx 5，两个不能同时装。请先卸掉 BepInEx 6，再点一次安装";
@@ -186,11 +197,11 @@ namespace AliceGearAssistant.Launcher
             var elsewhere = new[] { modern, legacy }.Select(f => Target(config, f)).Any(t => t.Length > 0 && !IsLoader(t));
             if (Machine(Proxy) == 0x8664 && (elsewhere || !Ours(Proxy) && !Mentions(Text(Proxy), modern) && !Mentions(Text(Proxy), legacy)))
                 return "游戏里装着别的 mod 工具，它也在用 winhttp.dll，会和本插件冲突。请先用那个工具自己的办法卸掉它，再点一次安装";
-            // 已有的第三方引导不能把别的程序集当成预加载器，也不能把未知组件直接盖掉。
-            if (Theirs())
+            // 有效但放错位置的其他程序集不能当预加载器，也不直接覆盖。无法读取的损坏件由安装流程另存并补齐。
+            if (installing && Theirs())
                 foreach (var path in LoaderFiles.Keys.Where(k => k.StartsWith(@"BepInEx\core\") && k.EndsWith(".dll") && Filled(k)))
-                    if (!Ours(path) && !Compatible(path, At(path)))
-                        return path + " 和现有的 BepInEx 5.4 不匹配，文件没有改动。请用原来的工具修好这个组件，再点安装";
+                    if (!Ours(path) && ManagedName(At(path)) is string name && !Same(name, Path.GetFileNameWithoutExtension(path)))
+                        return path + " 里是另一个组件。请先把该文件移到游戏目录外，再点安装";
             return null;
         }
 
@@ -200,12 +211,12 @@ namespace AliceGearAssistant.Launcher
             var plan = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             var theirs = Theirs() && !Unfixable;
             var format = theirs && OldLoader ? legacy : modern;
-            // 自己装的逐个核对内容；玩家自己的只看缺不缺
+            // 自己装的核对内容，玩家自己的只补缺少或损坏的组件。
             foreach (var f in LoaderFiles.Where(f => !Same(f.Key, Config)))
             {
                 var dll = f.Key.EndsWith(".dll");
                 if (!theirs ? dll ? !Intact(f.Key, f.Value) : !Filled(f.Key)
-                    : Same(f.Key, Proxy) ? !ReadsFrom(format) : dll && !Filled(f.Key)) plan[f.Key] = f.Value;
+                    : Same(f.Key, Proxy) ? !ReadsFrom(format) : dll && !Usable(f.Key)) plan[f.Key] = f.Value;
             }
             var config = Text(Config);
             if (!IsLoader(Target(config, format))) plan[Config] = format == legacy ? raw.GetBytes(LegacyConfig) : LoaderFiles[Config];
@@ -410,7 +421,9 @@ namespace AliceGearAssistant.Launcher
             {
                 var strays = Strays();
                 foreach (var f in strays) Take(f);
-                var other = Has(ZhDll) ? ZhDll : new[] { Plugins, @"BepInEx\patchers" }.SelectMany(Files).FirstOrDefault(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && !Same(f, PluginDll));
+                // 不进入其他插件的联接，按仍有插件需要引导处理。
+                var other = Has(ZhDll) ? ZhDll : Entries(new[] { Plugins, @"BepInEx\patchers" })
+                    .FirstOrDefault(f => f.Link || f.Path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && !Same(f.Path, PluginDll)).Path;
                 var results = Runtime + @"\results";
                 // 只删空的。联接不管空不空都删得掉，要跳过
                 void Sweep(bool all)
@@ -475,7 +488,7 @@ namespace AliceGearAssistant.Launcher
             var originals = Originals();
             var lost = new List<string>();
             // winhttp.dll 换成了别的工具的，它和配置都不碰
-            var taken = Machine(Proxy) != 0 && !Ours(Proxy) && !theirs && !IsBack(Proxy) || Blocked() != null;
+            var taken = Machine(Proxy) != 0 && !Ours(Proxy) && !theirs && !IsBack(Proxy) || Blocked(false) != null;
             // 先关开关；整套放回时 BepInEx.dll 最后放，断在前面还知道没做完
             foreach (var f in LoaderFiles.Keys.OrderBy(f => Same(f, Proxy) ? 0 : Same(f, Core) ? 2 : 1))
             {
@@ -565,8 +578,8 @@ namespace AliceGearAssistant.Launcher
                         if ((busy || code == 5) && i < 10) { System.Threading.Thread.Sleep(200); continue; }
                         if (busy || new[] { touching, touching + Fresh }.Any(IsBusy)) throw new UserError(what + "没有完成：" + touching + " 正被别的程序占着。请关掉占用它的程序（或者重启电脑），再点一次" + what);
                         if (code == 5) throw new NeedAdmin();
+                        if (code == 2 || code == 225 || code == 226) throw new UserError(what + "没有完成：" + touching + AntiVirus);
                         throw new UserError(what + "没有完成：" + (code == 112 || code == 39 ? "磁盘满了。请腾出 50 MB 以上的空间"
-                            : code == 2 || code == 225 || code == 226 ? touching + AntiVirus      // 后两个是系统说文件有病毒或已隔离
                             : touching + " 写不进去，" + e.Message.TrimEnd('。', '.') + "。请检查这个磁盘") + "，再点一次" + what);
                     }
         }
@@ -622,7 +635,10 @@ namespace AliceGearAssistant.Launcher
         /// <summary>从原处拿走：工具的直接删，玩家的挪进另存。</summary>
         void Take(string path, string original = null)
         {
-            var scrap = Same(path, Record + Copy) && Decode(path) != null || Same(path, Runtime + @"\session.json") && IsSession(path);
+            // 暂存的原件和未知同名文件不能丢。只有目标路径和内容都能核实的安装件才直接清理。
+            var staged = path.EndsWith(Fresh, StringComparison.OrdinalIgnoreCase) && !path.EndsWith(Backup + Fresh, StringComparison.OrdinalIgnoreCase);
+            var scrap = staged && Known(path.Substring(0, path.Length - Fresh.Length), Bytes(path))
+                || Same(path, Record + Copy) && Decode(path) != null || Same(path, Runtime + @"\session.json") && IsSession(path);
             if (!scrap && !Ours(path) && Place(original ?? path, Bytes(path)) is string name) { Move(path, name, path); saved.Add(name); return; }
             Delete(path);
         }

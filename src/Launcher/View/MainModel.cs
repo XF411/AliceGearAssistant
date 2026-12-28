@@ -24,7 +24,7 @@ namespace AliceGearAssistant.Launcher
         RunReport last;
         GameFolder folder;
         PluginState plugin;
-        string conflict, settingsProblem;
+        string conflict, settingsProblem, pluginVersion;
         LoaderState loader;
         DateTime scheduleChecked = DateTime.Now;
         TimeSpan scheduleSteady = Steady.Now;
@@ -39,8 +39,7 @@ namespace AliceGearAssistant.Launcher
                 if (Logs.Count > KeepLog) Logs.RemoveAt(0);
             };
             settings = initial ?? Settings.Load();
-            settingsProblem = settings.RecoveryNotice;
-            if (settingsProblem != null) log.Warn(settingsProblem);
+            if (settings.RecoveryNotice != null) log.Warn(settings.RecoveryNotice);
             last = RunReport.Last();
             Options = AllOptions();
             Characters = Enumerable.Range(1, Art.Characters).Select(i => new CharacterItem(i) { On = i == settings.Navigator }).ToArray();
@@ -293,13 +292,18 @@ namespace AliceGearAssistant.Launcher
                 text = (broken ? "有文件不见了，可能是被杀毒软件隔离了。请打开杀毒软件的隔离区或保护历史记录看一下。确认安装包是从可靠的地方下载的，再点“修复”。" : "需要的东西都在本程序里。不改游戏原有的文件，随时可以卸载。") + (s.Pid != 0 ? "请先关掉游戏。" : "");
                 if (s.Pid == 0) Offer(broken ? "修复" : "安装", () => { _ = Install(); });
             }
-            else if (settingsProblem != null && mood == "ready") { title = "设置有问题"; text = settingsProblem; }
             else if (s.State == LinkState.NoPlugin && s.Uptime.TotalMinutes > 3) { title = "插件没有加载"; text = "游戏开着，但插件没有加载。请关掉游戏，再点“开始”。"; }
             else if (s.State == LinkState.Silent && s.Quiet.TotalSeconds > 20) { title = "游戏没有响应"; text = $"已经 {Span(s.Quiet.TotalSeconds)}没有响应。可能在加载，也可能卡住了。"; }
             else if (PluginRunning && s.Quiet.TotalMinutes >= 5) { title = "好一会儿没有进展了"; text = $"已经 {Span(s.Quiet.TotalSeconds)}没有进展，停在“{s.Status.Step}”。可以看一眼游戏画面。"; if (HasWindow) Offer(ShowGameLabel, ShowGame); }
             else if (s.Status?.Broken.Count > 0 && mood == "ready") { title = "有几项任务停用了"; text = "插件自检有不正常的地方，多半是游戏更新了：" + string.Join("；", s.Status.Broken); }
             else if (resident.TooOld && (mood == "ready" || mood == "done")) { title = "先更新插件"; text = "游戏里的插件是旧版，“常驻”页的功能用不了。请关掉游戏，到“选项”页点“更新”，再开游戏。"; }
             else if ((mood == "ready" || mood == "done") && Residents.FirstOrDefault(r => r.State == "blocked") is ResidentItem stuck) { title = stuck.Name + "停下了"; text = stuck.Detail; }
+            if (!IsRunning && (settingsProblem != null || settings.RecoveryNotice != null))
+            {
+                // 同次启动保存成功后，仍要能找到原件。已有操作提示和按钮也不能丢。
+                title = title ?? "设置有问题";
+                text = string.Join("\n", new[] { settingsProblem, settings.RecoveryNotice, text }.Where(t => t != null));
+            }
             // 占不了提示条的也要留个记录
             var failing = s.Status?.Broken.Count > 0 ? string.Join("；", s.Status.Broken) : null;
             if (failing != null && failing != saidBroken) log.Warn("插件自检有不正常的地方，多半是游戏更新了，相关任务已停用：" + failing);
@@ -397,7 +401,7 @@ namespace AliceGearAssistant.Launcher
             Update();
             try
             {
-                Keep(await run.Go(known => Plan.Daily(known, settings.IsOn), settings.ExitGame));
+                Keep(await run.Go(known => Plan.Daily(known, settings.IsOn), () => settings.ExitGame));
             }
             finally
             {
@@ -525,12 +529,14 @@ namespace AliceGearAssistant.Launcher
         public void CheckFolder()
         {
             if (IsInstalling) return;
+            pluginVersion = null;
             try
             {
                 folder = settings.Folder();
                 conflict = folder?.Conflict();
                 loader = folder?.Loader() ?? LoaderState.None;
                 plugin = folder?.Plugin() ?? PluginState.Missing;
+                pluginVersion = folder?.InstalledVersion;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { conflict = "读不了游戏目录：" + e.Message; }
             _ = Art.Now.Load(folder?.Root);
@@ -541,10 +547,11 @@ namespace AliceGearAssistant.Launcher
         public string DirHint => folder == null ? null : folder.Root + (settings.GameDir.Length == 0 ? "（自动找到）" : "");
         public string LoaderText => folder == null ? "先选游戏目录" : conflict ?? (loader == LoaderState.Good ? "已安装" : loader == LoaderState.None ? "没有安装，装插件时会一起装上" : "缺了文件，点“修复”补上");
         /// <summary>插件和 BepInEx 都能用。插件版本旧不算，开游戏前会自动更新。</summary>
-        bool Installed => folder != null && plugin != PluginState.Missing && loader == LoaderState.Good;
+        bool Installed => PluginInstalled && !Lost && loader == LoaderState.Good;
+        bool Lost => plugin == PluginState.Outdated && string.IsNullOrEmpty(pluginVersion);
         public bool PluginInstalled => folder != null && plugin != PluginState.Missing;
-        public string PluginText => folder == null || plugin == PluginState.Missing ? "没有安装" : "已安装 " + folder.InstalledVersion + (plugin == PluginState.Newer ? "，请换用更新的启动器" : plugin == PluginState.Outdated ? "，下次启动游戏时自动更新" : "，是最新的");
-        public string InstallButton => plugin == PluginState.Missing ? "安装" : loader != LoaderState.Good ? "修复" : plugin == PluginState.Outdated ? "更新" : "重新安装";
+        public string PluginText => folder == null || plugin == PluginState.Missing ? "没有安装" : Lost ? "缺了文件，点“修复”补上" : "已安装 " + pluginVersion + (plugin == PluginState.Newer ? "，请换用更新的启动器" : plugin == PluginState.Outdated ? "，下次启动游戏时自动更新" : "，是最新的");
+        public string InstallButton => plugin == PluginState.Missing ? "安装" : Lost || loader != LoaderState.Good ? "修复" : plugin == PluginState.Outdated ? "更新" : "重新安装";
         public bool CanInstall => folder != null && conflict == null && link.Now.Pid == 0 && run == null && !installing;
         public string About => "版本 " + Installer.Version + "。非官方工具，与 COLOPL、Pyramid 无关。使用第三方工具可能违反游戏条款，风险自负。";
 
