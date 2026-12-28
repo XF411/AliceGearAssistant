@@ -213,6 +213,8 @@ def loader_cases(samples, evidence, joint, executables):
             cases.append(check(title + suffix, run))
         for target in ("MonoMod.Utils.dll", "Mono.Cecil.dll"):
             cases.append(check("坏件后盖 " + target + suffix, run + install + [install[0]] + remove))
+            for cause in ("缺件", "全零"):
+                cases.append(check(f"补单后覆盖 {cause} " + target + suffix, run * 2 + install + [install[0]] + remove))
     for f in ("BepInEx.dll", "HarmonyXInterop.dll", "winhttp.dll"):
         cases.append(check("整套替换中途卸载 " + f, [("N", "install"), ("N", "uninstall")], blocked_at=(0,)))
     for phase in ("还原", "移除"):
@@ -224,6 +226,7 @@ def loader_cases(samples, evidence, joint, executables):
             steps = [(owner, "install"), ("N", "uninstall"), (owner, "install"), ("N", "install"), ("N", "uninstall")]
             cases.append(check(f"同版预置关 {owner} {name}", steps))
     for tool in (("N", "Zn") if joint else ("N",)):
+        cases.append(check("补件提示和代理 " + tool, [(tool, "install"), (tool, "install"), (tool, "uninstall")] * 3))
         cases.append(check("整套盖回后按路径核对多份备份 " + tool, [(tool, "install"), (tool, "uninstall")]))
         for version in ("x64", "new"):
             steps = [(tool, act) for act in ("install", "check", "install", "uninstall")]
@@ -578,11 +581,17 @@ class Matrix:
             for f in (Path("BepInEx/config/BepInEx.cfg"), LOG):
                 require(str(f) in removed, "未说明保留的位置 " + str(f))
                 self.original[f] = keep[f]
-            for f in (A / "runtime/results/20261225-01.json", INI):
-                preserved = [p for p in tree(self.g) if p.parts[0] == "AliceGear-保留" and p.is_relative_to(Path("AliceGear-保留"))
-                             and p.parts[2:] == f.parts and digest(self.g / p) == keep[f]]
-                require(len(preserved) == 1 and "AliceGear-保留" in removed, "没有按相对路径保留 " + str(f))
-                self.original[preserved[0]] = keep[f]
+            # 玩家在旧版上修改过启动配置。即使没有原件旁备，也要保留在原地，并把实际位置告诉玩家。
+            final = tree(self.g)
+            require(final.get(INI) == keep[INI] and f"保留了现在的 {self.g / INI}" in removed.splitlines(),
+                    "没有按原字节保留玩家改过的启动配置，或提示位置不对")
+            self.original[INI] = keep[INI]
+            history = A / "runtime/results/20261225-01.json"
+            preserved = [p for p, h in final.items() if p.parts[0] == "AliceGear-保留" and p.parts[2:] == history.parts and h == keep[history]]
+            require(len(preserved) == 1 and history not in final and
+                    f"原来的运行记录（1 份）另存到了 {self.g / preserved[0].parent}" in removed.splitlines(),
+                    "运行记录没有按原相对路径另存，或提示位置和份数不对")
+            self.original[preserved[0]] = keep[history]
             self.cleared()
         require(len(set(self.hashes.values())) == len(self.hashes), "历史包未使用不同的真实插件")
 

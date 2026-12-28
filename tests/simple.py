@@ -101,6 +101,7 @@ def junction(path):
 
 
 class Game:
+    missing = ()  # 由缺件用例在安装前记录，汇总行只能计入这些组件
     count = itertools.count()
     plugin = None      # 这次要测的插件的哈希
 
@@ -261,6 +262,8 @@ class Game:
             exe = self.downloads[key]
             need(Path(str(exe) + ":Zone.Identifier").read_bytes() == ZONE, "下载标记丢失")
             origin = dict(zone=3, executable=sha(exe.read_bytes()))
+        if self.missing:
+            origin["missing"] = list(self.missing)
         event(self, key, act, p.returncode, before, after, text, expected=refuse, **origin)
         if key in ("N", "Zn") and p.returncode == 0:
             notice_paths(self, text, before, after)
@@ -942,7 +945,9 @@ def notice_groups(g, line, text, before, after, shown):
         need(count > 5, "五件以内必须逐一提示 " + line)
     need(path.is_absolute() and path.is_relative_to(g.g) and ".." not in path.parts, "提示的文件夹不在游戏目录 " + line)
     folder = path.relative_to(g.g).as_posix()
-    need(path.is_dir() and not junction(path), "提示的文件夹不存在或是联接 " + line)
+    # 屏幕上是普通盘符路径。和游戏目录的文件回读一样，长路径校验使用系统原生前缀。
+    actual = g.path(folder)
+    need(actual.is_dir() and not junction(actual), "提示的文件夹不存在或是联接 " + line)
     if source:
         need(folder.startswith(KEPT+"/") and folder.split("/", 2)[-1] == source
              and not source.startswith(KEPT+"/"), "另存文件夹没有保留原相对路径 " + line)
@@ -950,11 +955,13 @@ def notice_groups(g, line, text, before, after, shown):
     for name, h in after.items():
         if not name.startswith(folder+"/"):
             continue
+        if not source and folder == "BepInEx/core" and g.missing and name not in g.missing:
+            continue
         leaf = name[len(folder)+1:]
         if not history and "/" in leaf:
             continue
         old = source + "/" + leaf if source else name
-        separate = old in (CORE, DLL, INI, PROXY, PRELOAD, Z+"AliceGearZhCN.dll") or ".zhcn-backup" in old.lower()
+        separate = old in (CORE, DLL, INI, PROXY, Z+"AliceGearZhCN.dll") or ".zhcn-backup" in old.lower()
         if not history and (separate or name == A+"runtime/resident.json" or any(
                 s.endswith(" " + str(g.g / name)) for s in text.splitlines())):
             continue
@@ -1732,11 +1739,19 @@ def staged_config(g):
             and g.read(INI) == loader()[INI] and g.read(INI+".zhcn-backup") == OFF)
 
 
+def own_loader_notice(text):
+    """安装中断后可能补了缺失组件。这时应显示补件位置，不能又提示归属未知。"""
+    if "安装时补上的文件也留着" not in text:
+        return "没有记录能确认 BepInEx" in text
+    return ("没有记录能确认" not in text and "BepInEx 是你自己装的，留着没动" in text
+            and re.search(r"\\BepInEx\\core(?:\\[^\\\r\n]+\.dll|（\d+ 个文件）)", text, re.I))
+
+
 def recover_staged_config(g):
     """旧版覆盖玩家的自定义配置后中断。确认两件原位保留、提示准确，再照说明放回。"""
     notice = g.said[-1]
     kept = INI + ".zhcn-backup"
-    need("没有记录能确认" in notice and reported_backup(g, notice), "缺少归属说明或两份配置路径")
+    need(own_loader_notice(notice) and reported_backup(g, notice), "缺少归属说明或两份配置路径")
     need(g.read(INI) == loader()[INI] and g.read(kept) == OFF and not g.has(DLL), "现件、备份或卸载不符")
     need(g.read(PROXY) == loader()[PROXY] and g.read(CORE) == loader()[CORE], "归属不明的引导被删除")
     before = g.tree()
@@ -1762,6 +1777,7 @@ def _():
     need(staged_config(g), "旧助手中断现场不符")
     g.run("N"), g.play(True), g.run("N", "uninstall")
     recover_staged_config(g)
+    check_mended(g, ["BepInEx/core/" + n + ".dll" for n in ("Mono.Cecil.Rocks", "MonoMod.RuntimeDetour", "MonoMod.Utils")], loader())
     g.kept()
 
 
@@ -1790,7 +1806,7 @@ for key, act in itertools.product(("A1", "A3", "A8", "Z1"), ("install", "uninsta
             try:
                 g.kept()
                 if g.has(PROXY) or g.has(CORE):
-                    need("留着没动" in g.said[-1] and ("确认 BepInEx" in g.said[-1] or "不是汉化装的" in g.said[-1]), "引导没收走也没说")
+                    need("留着没动" in g.said[-1] and (own_loader_notice(g.said[-1]) or "不是汉化装的" in g.said[-1]), "引导没收走也没说")
                     need(g.has(CORE) and not g.has(DLL) and not g.has(Z + "AliceGearZhCN.dll"), "只留残缺引导或还有工具在加载")
                 if own:
                     if "不是汉化装的" in g.said[-1]:
@@ -1921,7 +1937,7 @@ for what, start, act in (("安装", None, "install"), ("安装 有配置", "own"
                             rc = g.run(z if not kind == "装汉化" else "Z1", "uninstall")
                             need(rc == 0, g.log[-1])
                     g.kept()
-                    need(start == "whole" or kind == "装汉化" and start == "Zn" or kind == "丢记录" and "留着没动" in g.said[-1] or not g.has(PROXY) and not g.has(CORE) or "留着没动" in g.said[-1] and "确认 BepInEx" in g.said[-1], "引导没收走")
+                    need(start == "whole" or kind == "装汉化" and start == "Zn" or kind == "丢记录" and "留着没动" in g.said[-1] or not g.has(PROXY) and not g.has(CORE) or "留着没动" in g.said[-1] and own_loader_notice(g.said[-1]), "引导没收走")
                     if own and kind != "用 A3 装":      # A3 会盖掉已经放回去的，内容在另存里
                         g.back(*([INI] if start != "whole" else ()))
                     need(not g.scraps(), g.scraps())
@@ -2205,7 +2221,15 @@ def preinstalled_order(version, issue, order, remove):
         g.run(tool)
         g.bootable(Z+"AliceGearZhCN.dll" if tool=="Zn" else DLL)
         need(issue == "补齐" or g.read(CORE) == original[CORE], "换掉了玩家原本完整的核心")
-    expected = original
+    # 旧核心若必须成套换代，仍须恢复原有缺件状态。只补 DLL 时用户的核心没换，补件应保留。
+    single = issue == "补齐" and g.read(CORE) == original[CORE]
+    if issue == "补齐":
+        if single:
+            need(not g.has(CORE+".zhcn-backup"), "仅补组件却多出核心旁备")
+        else:
+            need(version == "x64" and g.read(CORE) == loader()[CORE]
+                 and g.read(CORE+".zhcn-backup") == original[CORE], "没有证实安装时整套换代")
+    expected = loader(version) if single else original
     if issue == "换代":
         expected = loader("new" if version == "x64" else "x64")
         for p,b in expected.items():
@@ -2220,6 +2244,8 @@ def preinstalled_order(version, issue, order, remove):
             g.bootable(Z+"AliceGearZhCN.dll" if peer=="Zn" else DLL)
     result = g.tree()
     changed = [p for p,b in expected.items() if result.get(p) != sha(b)]
+    if single:
+        check_mended(g, ["BepInEx/core/MonoMod.Utils.dll"], expected)
     extra = []
     if issue == "换代":
         need(g.read(INI+".zhcn-backup") == original[INI] and reported_backup(g, g.said[-1]), "换代后缺原件或原件位置提示")
@@ -2333,6 +2359,80 @@ for issue, (order, remove) in itertools.product(("全零", "截断"), orders):
             g.run(tool, "uninstall")
         verify_user_loader(g, first)
         need(all(g.read(n) == data for n, data in first.items() if n != PRELOAD), "处理一个损坏件却改动了其他原件")
+
+
+def check_mended(g, components, expected):
+    """对照实际补件目录。只统计工具补过的文件，不把原来就有的其他组件算进去。"""
+    need(all(g.read(n) == expected[n] for n in components), "补好的组件被删掉或被坏件盖回")
+    lines = [text for text in g.said if "补上" in text or "补好" in text or "补齐" in text]
+    need(lines, "没有说明会留下补好的组件")
+    if len(components) <= 5:
+        need(any(all(str(g.path(n)) in text for n in components) for text in lines), "提示未逐个列出补好的组件")
+    else:
+        need(any(str(g.path("BepInEx/core")) + f"（{len(components)} 个文件）" in text for text in lines), "补件未汇总或数量不符")
+
+
+for tool in (("N", "Zn") if HAS_ZN else ("N",)):
+    @case("补件提示和代理 " + tool, "preinstalled")
+    def _(tool=tool):
+        extras = ["BepInEx/core/" + n + ".dll" for n in ("MonoMod.Utils", "Mono.Cecil", "Mono.Cecil.Mdb",
+                                                         "Mono.Cecil.Pdb", "Mono.Cecil.Rocks", "MonoMod.RuntimeDetour")]
+        for count in (0, 5, 6):
+            g = Game()
+            g.missing = extras[:count]
+            g.bepinex("new", PROXY, *g.missing)
+            g.run(tool)
+            g.run(tool)
+            g.bootable(Z+"AliceGearZhCN.dll" if tool == "Zn" else DLL)
+            g.run(tool, "uninstall")
+            text = g.said[-1]
+            need(not g.has(PROXY) and "移出 winhttp.dll" not in text, "不应让玩家移走已撤回的代理 " + text)
+            if count:
+                check_mended(g, g.missing, loader())
+                need("没有记录能确认" not in text, "补件后不应提示不确定归属")
+            need(all(g.read(n) == b for n,b in loader().items() if n != PROXY), "修补后动了玩家自己的引导")
+            need(not g.has(DLL) and not g.has(Z+"AliceGearZhCN.dll"), "卸载后还有活动插件")
+            g.kept()
+
+
+# 玩家核心没有被工具换掉。组件被补好后玩家可能覆盖同版或另一代，同字节也不代表能删除。
+for bad, name, (order, remove) in itertools.product((False, True), SHARED, orders):
+    issue = "全零" if bad else "缺件"
+    @case(f"补单后覆盖 {issue} {name.split('/')[-1]} {'-'.join(order)} 卸 {'-'.join(remove)}", "preinstalled")
+    def _(bad=bad, name=name, order=order, remove=remove):
+        installed, older = loader(), loader("x64")
+        need(older[name] == installed[name] and all(older[n] != installed[n] for n in (CORE, PROXY, PRELOAD)), "补单换代样本不正确")
+        for overlay, again in ((False, False), (True, False), (True, True)):
+            g = Game()
+            g.bepinex("new", name)
+            damage = bytes(len(installed[name]))
+            if bad:
+                g.own(name, damage)
+            def exact(expected):
+                changed = [n for n, data in expected.items() if g.read(n) != data]
+                need(not changed, f"玩家引导变动 {name} 后盖 {overlay} 重装 {again} 差异 {changed}")
+            for tool in order:
+                g.run(tool)
+                exact(installed)
+            if overlay:
+                g.bepinex("x64")
+            wanted = older if overlay else installed
+            if again:
+                g.run(order[0])
+                exact(wanted)
+            for i, tool in enumerate(remove):
+                g.run(tool, "uninstall")
+                exact(wanted)
+                if i+1 < len(remove):
+                    peer = remove[i+1]
+                    need(good_zh(g) if peer == "Zn" else g.has(DLL) and sha(g.read(DLL)) == Game.plugin, "补单后另一方插件变化")
+                    g.bootable(Z+"AliceGearZhCN.dll" if peer == "Zn" else DLL)
+            check_mended(g, [name], wanted)
+            if bad:
+                need(any((f == name+".zhcn-backup" or f.startswith(KEPT+"/") and f.endswith("/"+name))
+                         and h == sha(damage) for f,h in g.tree().items()), "被替换的坏件原件不见了")
+            need(not g.has(DLL) and not g.has(Z+"AliceGearZhCN.dll"), "卸载后还有活动插件")
+            g.kept()
 
 
 for broken, (order, remove) in itertools.product(SHARED, orders):

@@ -110,8 +110,10 @@ namespace AliceGearAssistant.Launcher.Tests
             Check("卸载后玩家的还在", Same(Tree(), mine) && said.Contains("留着没动"), said);
             File.WriteAllText(At("doorstop_config.ini"), "[UnityDoorstop]\nenabled=false\ntargetAssembly=BepInEx\\core\\BepInEx.Preloader.dll\n");
             File.Delete(At("winhttp.dll"));
-            File.Delete(At(@"BepInEx\core\MonoMod.Utils.dll"));
+            var component = At(@"BepInEx\core\MonoMod.Utils.dll");
+            var present = File.ReadAllBytes(component);
             mine = Tree();
+            File.Delete(component);
             var config = At("doorstop_config.ini");
             var backup = config + ".zhcn-backup";
             var original = File.ReadAllBytes(config);
@@ -120,6 +122,9 @@ namespace AliceGearAssistant.Launcher.Tests
             Check("玩家的坏了就补好", f.Ready && f.Loader() == LoaderState.Good && !repaired.SequenceEqual(original));
             f.Install();
             said = f.Remove();
+            Check("玩家核心补好的组件原位保留，收走补的代理并说明组件位置",
+                File.Exists(component) && File.ReadAllBytes(component).SequenceEqual(present)
+                && !File.Exists(At("winhttp.dll")) && said.Contains("安装时补上的文件也留着") && said.Contains(component), said);
             // 预装新核心、旧配置。官方整模板也可能来自玩家另装的同版包，卸载时两份都要留并说清位置。
             Check("保留当前配置、原件和另存副本并提示路径",
                 File.Exists(config) && File.ReadAllBytes(config).SequenceEqual(repaired)
@@ -130,7 +135,7 @@ namespace AliceGearAssistant.Launcher.Tests
             var outside = Path.Combine(work, "保留现用配置.ini");
             File.Move(config, outside);
             File.Move(backup, config);
-            Check("按说明放回旧配置后全目录与安装前相同，现件仍在游戏目录外",
+            Check("按说明放回旧配置后仅多补好的组件，现件仍在游戏目录外",
                 Same(Tree().Where(t => !t.Contains("AliceGear-保留")).ToList(), mine)
                 && File.ReadAllBytes(outside).SequenceEqual(repaired));
 

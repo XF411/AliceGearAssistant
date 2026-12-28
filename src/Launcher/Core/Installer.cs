@@ -25,7 +25,9 @@ namespace AliceGearAssistant.Launcher
         const string Record = PluginDir + @"\installed.json", ZhRecord = Plugins + @"\AliceGearZhCN\installed.json", ZhDll = Plugins + @"\AliceGearZhCN\AliceGearZhCN.dll", Copy = ".recovery";
         const string Core = @"BepInEx\core\BepInEx.dll", Preloader = @"BepInEx\core\BepInEx.Preloader.dll", Proxy = "winhttp.dll", Config = "doorstop_config.ini", Log = @"BepInEx\LogOutput.log";
         const string Fresh = ".aga-new", Backup = ".zhcn-backup", Kept = "AliceGear-保留", Mute = Runtime + @"\resident.json";
-        const string NotMine = "没有记录能确认 BepInEx 是助手装的，留着没动。确定没有其他插件在用时，可以先移出 winhttp.dll。BepInEx 文件夹里可能还有你的设置和日志";
+        string NotMine => "没有记录能确认 BepInEx 是助手装的，留着没动。"
+            + (Has(Proxy) ? "确定没有其他插件在用时，可以先移出 winhttp.dll。" : "")
+            + "BepInEx 文件夹里可能还有你的设置和日志";
         static string MissingFile(string action) => " 不见了，可能是被杀毒软件隔离了。请查看隔离区或保护历史记录，确认安装包来源可靠后"
             + (action == "卸载" ? "再点一次卸载" : "再点“修复”") + "。如果又被移除，请先停下来，把提示截图发给提供安装包的人";
         // BepInEx 运行后自己写的。永远留着现在这份，不拿旧的换
@@ -468,6 +470,13 @@ namespace AliceGearAssistant.Launcher
                 // 在改写清单之前读原归属。玩家后来换装的整套引导里有些文件与随包逐字节相同。
                 var covered = Filled(Core) && !Ours(Core) && (Claimed(Core) || Has(Core + Backup));
                 var theirs = covered || Theirs();
+                // 玩家自己的核心只补缺件。补过的组件留给这套引导，不能因两代文件同字节就收走。
+                var keepCore = theirs || !Claimed(Core) && !ReplacedSet();
+                var supplied = LoaderFiles.Keys.Where(f => keepCore && !covered && Under(f, @"BepInEx\core")
+                    && Claimed(f) && Filled(f) && Ours(f)).ToList();
+                if (supplied.Count > 0)
+                    notes.Add("BepInEx 是你自己装的，留着没动。安装时补上的文件也留着，不影响使用：\n"
+                        + string.Join("\n", FileNotes(supplied.Select(f => (f, f)), false)));
                 if (covered)
                 {
                     notes.Add("游戏里的 BepInEx 已经换过，没有动它");
@@ -484,9 +493,9 @@ namespace AliceGearAssistant.Launcher
                     if (other == ZhDll)
                     {
                         if (IsLegacyChinese && Has(Mute) && IsMute(Mute)) Take(Mute);
-                        HandOver(sameConfig);
+                        HandOver(sameConfig, keepCore);
                     }
-                    else if (other == null) RemoveLoader(theirs, sameConfig);
+                    else if (other == null) RemoveLoader(theirs, sameConfig, keepCore);
                     else foreach (var f in LoaderFiles.Keys.Where(Restorable)) KeepBoth(f);
                 }
                 // 运行记录可能有几百份，一份份看太慢，整个文件夹改名移走。移不了再一份份来
@@ -511,14 +520,14 @@ namespace AliceGearAssistant.Launcher
                     .ToList();
                 if (Has(Mute)) notes.Add("最小化静音设置留在 " + Full(Mute));
                 said = "助手已卸载" + (other == ZhDll ? "。BepInEx 留给汉化用" : other != null ? "。还有别的插件在用 BepInEx，留着没动：" + Full(other)
-                    : covered ? "" : theirs ? "。" + NotMine
+                    : covered || supplied.Count > 0 ? "" : theirs ? "。" + NotMine
                     : "，它装的 BepInEx 也删掉了" + (left.Count == 0 ? "" : "。以下文件保留在原位：\n" + string.Join("\n", FileNotes(left.Select(f => (f, f)), false))));
             });
             return said + Notice;
         }
 
         /// <summary>放回玩家的原件，删掉工具放的引导。</summary>
-        void RemoveLoader(bool theirs, bool sameConfig)
+        void RemoveLoader(bool theirs, bool sameConfig, bool keepCore)
         {
             var before = Names(Record, "loader");
             var originals = Originals();
@@ -529,6 +538,11 @@ namespace AliceGearAssistant.Launcher
             // 先关开关；整套放回时 BepInEx.dll 最后放，断在前面还知道没做完
             foreach (var f in LoaderFiles.Keys.OrderBy(f => Same(f, Proxy) ? 0 : Same(f, Core) ? 2 : 1))
             {
+                if (keepCore && Under(f, @"BepInEx\core"))
+                {
+                    if (Has(f + Backup)) notes.Add((Restorable(f) ? "安装前的那份在 " : "未能核对的备份在 ") + Full(f + Backup));
+                    continue;
+                }
                 var boot = Same(f, Proxy) || Same(f, Config);
                 if (boot && taken) KeepBoth(f, Restorable(f));
                 else if (Restorable(f))
@@ -564,18 +578,21 @@ namespace AliceGearAssistant.Launcher
         }
 
         /// <summary>汉化还在用 BepInEx：把清单并进汉化的安装记录，由它收尾。汉化 beta.1 卸载时把记录里的文件全删，所以只交内容认得的。</summary>
-        void HandOver(bool sameConfig)
+        void HandOver(bool sameConfig, bool keepCore)
         {
             var o = Read(ZhRecord);
             if (o == null) { notes.Add("汉化的安装记录读不出来，以后卸汉化时 BepInEx 会留下，要手动删"); return; }
-            var originals = Originals().Where(f => Has(f.Key + Backup)).ToList();
+            // 旧汉化会直接删掉清单中的组件，不能把玩家引导的补件交给它删除。
+            var legacyChinese = IsLegacyChinese;
+            bool CanGive(string path) => !keepCore || !legacyChinese || !Under(path, @"BepInEx\core");
+            var originals = Originals().Where(f => CanGive(f.Key) && Has(f.Key + Backup)).ToList();
             void Merge(string key, IEnumerable<string> mine) => o[key] = o.Items(key).OfType<string>().Concat(mine).Distinct(StringComparer.OrdinalIgnoreCase).ToList<object>();
-            Merge("Loader", Names(Record, "loader").Where(f => LoaderFiles.ContainsKey(f) && Filled(f)
+            Merge("Loader", Names(Record, "loader").Where(f => LoaderFiles.ContainsKey(f) && CanGive(f) && Filled(f)
                 && (!Same(f, Config) || sameConfig) && Known(f, Bytes(f))));
             Merge("Backup", originals.Select(f => f.Key));
             // 汉化 beta.1、beta.2 不看内容，清单里的全删，自己装的 BepInEx 连设置和日志一起删。玩家的先另存一份
             bool Doomed(string f) => In(o.Items("Loader").OfType<string>(), f) || In(o.Items("Backup").OfType<string>(), f);
-            if (IsLegacyChinese && !o.ContainsKey("Preserve"))
+            if (legacyChinese && !o.ContainsKey("Preserve"))
             {
                 o["Backup"] = o.Items("Backup").Where(item => !(item is string name) || !LoaderFiles.ContainsKey(name) || Has(name + Backup)).ToList();
                 if (!Doomed(Core))
@@ -696,8 +713,8 @@ namespace AliceGearAssistant.Launcher
         }
 
         // 启动文件、插件和原件备份必须能直接按提示找到。
-        static bool Separate(string file) => Same(file, Core) || Same(file, Preloader) || Same(file, Proxy)
-            || Same(file, Config) || Same(file, PluginDll) || file.IndexOf(Backup, StringComparison.OrdinalIgnoreCase) >= 0;
+        static bool Separate(string file) => Same(file, Core) || Same(file, Proxy)
+            || Same(file, Config) || Same(file, PluginDll) || Same(file, ZhDll) || file.IndexOf(Backup, StringComparison.OrdinalIgnoreCase) >= 0;
 
         IEnumerable<string> FileNotes(IEnumerable<(string Original, string Path)> files, bool moved)
         {
